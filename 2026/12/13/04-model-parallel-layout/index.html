@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: dark)"><meta name="generator" content="Hexo 6.2.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+
+<link rel="stylesheet" href="/css/main.css">
+
+<link rel="stylesheet" href="https://fonts.loli.net/css?family=Lato:300,300italic,400,400italic,700,700italic%7CRoboto+Mono:300,300italic,400,400italic,700,700italic&display=swap&subset=latin,latin-ext">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" integrity="sha256-5eIC48iZUHmSlSUz9XtjRyK2mzQkHScZY1WdMaoz74E=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/3.1.1/animate.min.css" integrity="sha256-PR7ttpcvz8qrF57fur/yAx1qXMFJeJFiA6pSzWi0OIE=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"zhoushuke.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":true,"version":"8.21.1","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"copycode":{"enable":true,"style":"mac"},"fold":{"enable":true,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":false,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":false,"nav":null},"stickytabs":false,"motion":{"enable":true,"async":false,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"prism":false,"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"},"path":"/search.xml","localsearch":{"enable":true,"top_n_per_article":1,"unescape":false,"preload":false}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="本篇目标：讲清 TP（列并行&#x2F;行并行）、PP（切层 + micro-batch）、4D 并行坐标（DP&#x2F;TP&#x2F;PP&#x2F;CP）的映射与唯一性断言，以及计算通信重叠和慢 rank barrier 的代价模型。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="PyTorch 训练系统 04 — 模型并行：Tensor Parallel、Pipeline Parallel 与并行布局">
+<meta property="og:url" content="https://zhoushuke.github.io/2026/12/13/04-model-parallel-layout/index.html">
+<meta property="og:site_name" content="Z.S.K.&#39;s Records">
+<meta property="og:description" content="本篇目标：讲清 TP（列并行&#x2F;行并行）、PP（切层 + micro-batch）、4D 并行坐标（DP&#x2F;TP&#x2F;PP&#x2F;CP）的映射与唯一性断言，以及计算通信重叠和慢 rank barrier 的代价模型。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-13T13:59:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T08:35:38.457Z">
+<meta property="article:author" content="周淑科">
+<meta property="article:tag" content="AI-Infra">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://zhoushuke.github.io/2026/12/13/04-model-parallel-layout/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":"","permalink":"https://zhoushuke.github.io/2026/12/13/04-model-parallel-layout/","path":"2026/12/13/04-model-parallel-layout/","title":"PyTorch 训练系统 04 — 模型并行：Tensor Parallel、Pipeline Parallel 与并行布局"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>PyTorch 训练系统 04 — 模型并行：Tensor Parallel、Pipeline Parallel 与并行布局 | Z.S.K.'s Records</title>
+  
+
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage" class="use-motion">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">Z.S.K.'s Records</p>
+      <i class="logo-line"></i>
+    </a>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+        <i class="fa fa-search fa-fw fa-lg"></i>
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="fa fa-home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/ZSK-Profile.pdf" rel="section"><i class="fa fa-user fa-fw"></i>简历</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="fa fa-tags fa-fw"></i>标签</a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="fa fa-th fa-fw"></i>分类</a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="fa fa-archive fa-fw"></i>归档</a></li><li class="menu-item menu-item-commonweal"><a href="/404.html" rel="section"><i class="fa fa-heartbeat fa-fw"></i>公益 404</a></li>
+      <li class="menu-item menu-item-search">
+        <a role="button" class="popup-trigger"><i class="fa fa-search fa-fw"></i>搜索
+        </a>
+      </li>
+  </ul>
+</nav>
+
+
+
+  <div class="search-pop-overlay">
+    <div class="popup search-popup">
+      <div class="search-header">
+        <span class="search-icon">
+          <i class="fa fa-search"></i>
+        </span>
+        <div class="search-input-container">
+          <input autocomplete="off" autocapitalize="off" maxlength="80"
+                placeholder="搜索..." spellcheck="false"
+                type="search" class="search-input">
+        </div>
+        <span class="popup-btn-close" role="button">
+          <i class="fa fa-times-circle"></i>
+        </span>
+      </div>
+      <div class="search-result-container">
+        <div class="search-result-icon">
+          <i class="fa fa-spinner fa-pulse fa-5x"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%A6%82%E5%BF%B5%E6%A6%82%E8%A7%88%EF%BC%9A%E5%89%8D%E7%BD%AE%E4%B8%8E%E8%BE%B9%E7%95%8C"><span class="nav-number">1.</span> <span class="nav-text">概念概览：前置与边界</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%9C%80%E5%B0%8F%E6%9C%BA%E5%88%B6%EF%BC%9A%E5%85%AC%E5%BC%8F%E4%B8%8E%E7%8A%B6%E6%80%81%E6%B5%81"><span class="nav-number">2.</span> <span class="nav-text">最小机制：公式与状态流</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E7%8E%B0%EF%BC%9A%E5%8F%AF%E8%BF%90%E8%A1%8C-toy"><span class="nav-number">3.</span> <span class="nav-text">实现：可运行 toy</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E9%AA%8C%E3%80%81%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5%E4%B8%8E%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.</span> <span class="nav-text">实验、失败注入与常见误区</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.1.</span> <span class="nav-text">常见误区</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5"><span class="nav-number">4.2.</span> <span class="nav-text">失败注入</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E7%9C%9F%E5%AE%9E%E5%B7%A5%E7%A8%8B%E5%AF%B9%E7%85%A7"><span class="nav-number">4.3.</span> <span class="nav-text">真实工程对照</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E6%95%85%E9%9A%9C%E8%AF%8A%E6%96%AD%E6%89%8B%E5%86%8C"><span class="nav-number">4.4.</span> <span class="nav-text">故障诊断手册</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%88%9D%E5%AD%A6%E8%80%85%E5%81%9C%E6%AD%A2%E6%A3%80%E6%9F%A5"><span class="nav-number">4.5.</span> <span class="nav-text">初学者停止检查</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%AA%8C%E6%94%B6%E4%B8%8E%E4%B8%8B%E4%B8%80%E7%AF%87"><span class="nav-number">5.</span> <span class="nav-text">验收与下一篇</span></a></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+    <img class="site-author-image" itemprop="image" alt="周淑科"
+      src="/images/avatar.gif">
+  <p class="site-author-name" itemprop="name">周淑科</p>
+  <div class="site-description" itemprop="description">Better Later Than Never</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">246</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="cc-license animated" itemprop="license">
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" class="cc-opacity" rel="noopener" target="_blank"><img src="https://cdnjs.cloudflare.com/ajax/libs/creativecommons-vocabulary/2020.11.3/assets/license_badges/small/by_nc_sa.svg" alt="Creative Commons"></a>
+  </div>
+
+        </div>
+      </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://zhoushuke.github.io/2026/12/13/04-model-parallel-layout/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="周淑科">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="Z.S.K.'s Records">
+      <meta itemprop="description" content="Better Later Than Never">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="PyTorch 训练系统 04 — 模型并行：Tensor Parallel、Pipeline Parallel 与并行布局 | Z.S.K.'s Records">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          PyTorch 训练系统 04 — 模型并行：Tensor Parallel、Pipeline Parallel 与并行布局
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+
+      <time title="创建时间：2026-12-13 21:59:00" itemprop="dateCreated datePublished" datetime="2026-12-13T21:59:00+08:00">2026-12-13</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/AI-Infra/" itemprop="url" rel="index"><span itemprop="name">AI-Infra</span></a>
+        </span>
+    </span>
+
+  
+    <span class="post-meta-item" title="阅读次数" id="busuanzi_container_page_pv">
+      <span class="post-meta-item-icon">
+        <i class="far fa-eye"></i>
+      </span>
+      <span class="post-meta-item-text">阅读次数：</span>
+      <span id="busuanzi_value_page_pv"></span>
+    </span>
+    <span class="post-meta-break"></span>
+    <span class="post-meta-item" title="本文字数">
+      <span class="post-meta-item-icon">
+        <i class="far fa-file-word"></i>
+      </span>
+      <span class="post-meta-item-text">本文字数：</span>
+      <span>9.7k</span>
+    </span>
+    <span class="post-meta-item" title="阅读时长">
+      <span class="post-meta-item-icon">
+        <i class="far fa-clock"></i>
+      </span>
+      <span class="post-meta-item-text">阅读时长 &asymp;</span>
+      <span>9 分钟</span>
+    </span>
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>本篇目标：讲清 TP（列并行&#x2F;行并行）、PP（切层 + micro-batch）、4D 并行坐标（DP&#x2F;TP&#x2F;PP&#x2F;CP）的映射与唯一性断言，以及计算通信重叠和慢 rank barrier 的代价模型。</p>
+</blockquote>
+<span id="more"></span>
+
+<h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：第 03 篇的集合通信语义、第 00 篇的 attention&#x2F;MLP 形状、知道矩阵乘的转置关系。</p>
+<p><strong>本篇边界</strong>：CPU 上用 gloo 两进程验证列并行 <code>all_gather</code> 与行并行 <code>all_reduce</code> 的数值等价性；布局映射与重叠计时用纯 Python 断言。真实 NCCL、GPU 显存、多机拓扑、NCCL 与计算的实际重叠率未验证。</p>
+<p><strong>三种并行的分工</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">DP（数据并行）  每个 rank 完整参数，吃不同数据，聚合梯度      -&gt; 第 03 篇</span><br><span class="line">TP（张量并行）  把单层内的矩阵乘按列/行切开                  -&gt; 本篇</span><br><span class="line">PP（流水并行）  把层序列切成 stage，跨 stage 传激活（micro-batch）-&gt; 本篇</span><br><span class="line">CP（上下文并行）把序列维度切开，attention 需要跨 rank 通信     -&gt; 本篇只给坐标</span><br></pre></td></tr></table></figure>
+
+<p><strong>为什么 TP 成对出现</strong>：Transformer 的一个 block 里有两处大矩阵乘，如果只切一处，另一处就必须插入一次通信。经过 <code>列并行 + 行并行</code> 组合（Megatron 的 <code>ColumnParallelLinear</code> &#x2F; <code>RowParallelLinear</code>），一次 block 前向只需要两次通信、反向两次，而不是每层 O(深度) 次。</p>
+<p><strong>PP 的两个代价</strong>：切层带来「同一时刻只有部分 stage 有活干」的流水线气泡；气泡随 micro-batch 数 <code>M</code> 增大而占比下降。另一个代价是激活要在 stage 间传递——本应是点对点 <code>send/recv</code>，不是 <code>all_reduce</code>。把这两种语义混用（用 <code>all_reduce</code> 传激活）会让所有 rank 参与，直接吃掉并行收益。</p>
+<p><strong>并行布局的坐标映射</strong>是纯组合问题：<code>world_size = node_count * gpus_per_node</code> 个进程，每个进程必须被唯一地分配到一个 <code>(tp, pp, dp, cp)</code> 坐标，且这些坐标恰好覆盖全组合。<strong>不唯一覆盖是一种可断言失败的 bug</strong>——把 <code>tp</code> 写在 <code>dp</code> 的余数上，两个 rank 会拿到相同的 <code>tp</code> 序号，attention 里 all_reduce 的组就错了。</p>
+<p><strong>重叠的代价模型</strong>：若通信 <code>T_comm</code> 与计算 <code>T_compute</code> 串行，一步是 <code>T_comm + T_compute</code>；完全重叠是 <code>max(T_comm, T_compute)</code>。toy 用 <code>threading</code> 与 <code>time.sleep</code> 给出 <code>T_overlap &lt; T_serial</code> 的断言，但这是语义证明，不是硬件测量。真实重叠需要 <code>torch.cuda.Stream</code> + 通信 bucket + <code>record_stream</code>，且 NCCL 的进展依赖流与事件——CPU 上无法验证。</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p><strong>1. 列并行（Column Parallel）</strong>：把输出维度切开。<code>W</code> 是 <code>[dout, din]</code>，切 <code>dout</code> 成 <code>N</code> 份：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">W = [W_0 ; W_1 ; ... ; W_&#123;N-1&#125;]     W_i: [dout/N, din]</span><br><span class="line">y_i = x @ W_i^T                     y_i: [B,T,dout/N]</span><br><span class="line">y  = concat_i(y_i, dim=-1)          -&gt; [B,T,dout]   （all_gather）</span><br></pre></td></tr></table></figure>
+
+<p>因为 <code>x</code> 在所有 rank 上都完整（这是前提），每个 rank 只需持有自己那份 <code>W_i</code>，输出按最后一维拼回来即等于完整结果。<strong>all_gather 的形状</strong>：输入 <code>[B,T,dout/N]</code> → 输出 <code>N</code> 个同形张量 → <code>cat</code> 得 <code>[B,T,dout]</code>。</p>
+<p><strong>2. 行并行（Row Parallel）</strong>：把输入维度切开。<code>x</code> 切成 <code>[B,T,din/N]</code>，<code>W</code> 切成 <code>[dout, din/N]</code>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">partial_i = x_i @ W_i^T             partial_i: [B,T,dout]</span><br><span class="line">y = all_reduce(SUM)(partial_i)      -&gt; [B,T,dout]</span><br></pre></td></tr></table></figure>
+
+<p>因为 <code>x @ W^T = Σ_i x_i @ W_i^T</code>，各 rank 只要对自己的切片做矩阵乘，再<strong>求和</strong>就得到完整结果。这里的 collective 是 <code>all_reduce(SUM)</code>，不是 <code>all_gather</code>——这是列&#x2F;行并行最容易写反的地方。</p>
+<p><strong>3. MLP 的 TP 组合</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">h = act(x @ W1^T) @ W2^T</span><br><span class="line">  W1: 列并行（dout 切开）-&gt; 每 rank 拿到 h 的一半列，可以直接做激活</span><br><span class="line">  W2: 行并行（输入切）  -&gt; 每 rank 输出 partial，all_reduce(SUM)</span><br><span class="line">每个 rank 的内存：</span><br><span class="line">  W1_i: [4C/N, C], W2_i: [C, 4C/N]  -&gt; 参数按 N 切</span><br></pre></td></tr></table></figure>
+
+<p><strong>4. PP 与流水线气泡</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">stages P, micro-batches M</span><br><span class="line">空闲比例 ≈ (P - 1) / (P + M - 1)      （1F1B 近似；M 越大越小）</span><br><span class="line">有效吞吐 ≈ 单步时间 / (1 + 空闲比例)</span><br></pre></td></tr></table></figure>
+
+<p><code>M=1</code> 时几乎全在等；<code>M &gt;&gt; P</code> 时气泡被摊薄。代价是 <code>M</code> 个 micro-batch 的激活要<strong>同时在 stage 里保留</strong>（除非用 <code>retain_graph</code> + 激活重算），所以「加大 M 减少气泡」与「显存装不下」直接冲突。</p>
+<p><strong>5. 4D 坐标映射与唯一性</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">dp_size * pp_size * tp_size * cp_size == world_size</span><br><span class="line">rank -&gt; 坐标，要求：映射单射、坐标集合 == 全组合</span><br></pre></td></tr></table></figure>
+
+<p>toy 用 <code>rank % dp</code>, <code>(rank // dp) % pp</code>, <code>rank // (dp * pp)</code> 这种连续划分，等价于 <code>tp</code> 最内层。生产上还要区分「节点内」与「节点间」：TP 必须放在同一节点的高带宽域内，PP 跨节点，CP 视实现。这就是为什么需要<strong>显式断言</strong>而不是相信公式：<code>node = rank // gpus_per_node</code> 与 <code>tp</code> 的最内层划分要么一致、要么明确冲突。</p>
+<p><strong>6. 慢 rank 的 barrier 代价</strong>：<code>barrier</code> 的等待时间是 <code>max_r T_r</code>，不是 <code>mean_r T_r</code>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">T_step = max_r T_r</span><br><span class="line">平均利用率 ≈ mean_r T_r / max_r T_r</span><br></pre></td></tr></table></figure>
+
+<p>一个 rank 慢 2 倍，整体 step 就慢 2 倍；「慢 rank 注入」在 toy 里用 <code>[1.0, 1.0, 1.0, 2.0]</code> 表达，<code>mean = 1.25</code> 而 <code>max = 2.0</code>。</p>
+<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><p>完整脚本：<code>c04_model_parallel_layout.py</code>。先纯 Python 部分，再 <code>mp.spawn</code> 两进程集合通信。</p>
+<p><strong>第 1 段：布局坐标唯一覆盖</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br></pre></td><td class="code"><pre><span class="line">node_count, gpus_per_node = <span class="number">2</span>, <span class="number">4</span></span><br><span class="line">tp_size, pp_size, dp_size, cp_size = <span class="number">2</span>, <span class="number">2</span>, <span class="number">2</span>, <span class="number">1</span></span><br><span class="line">layout = &#123;&#125;</span><br><span class="line"><span class="keyword">for</span> rank <span class="keyword">in</span> <span class="built_in">range</span>(node_count * gpus_per_node):</span><br><span class="line">    node = rank // gpus_per_node</span><br><span class="line">    local = rank % gpus_per_node</span><br><span class="line">    dp = rank % dp_size</span><br><span class="line">    remainder = rank // dp_size</span><br><span class="line">    pp = remainder % pp_size</span><br><span class="line">    tp = remainder // pp_size</span><br><span class="line">    layout[rank] = &#123;<span class="string">&quot;node&quot;</span>: node, <span class="string">&quot;local&quot;</span>: local, <span class="string">&quot;dp&quot;</span>: dp, <span class="string">&quot;pp&quot;</span>: pp, <span class="string">&quot;tp&quot;</span>: tp, <span class="string">&quot;cp&quot;</span>: <span class="number">0</span>&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(layout) == <span class="number">8</span></span><br><span class="line">coords = [(v[<span class="string">&quot;tp&quot;</span>], v[<span class="string">&quot;pp&quot;</span>], v[<span class="string">&quot;dp&quot;</span>], v[<span class="string">&quot;cp&quot;</span>]) <span class="keyword">for</span> v <span class="keyword">in</span> layout.values()]</span><br><span class="line">expected = <span class="built_in">list</span>(itertools.product(<span class="built_in">range</span>(tp_size), <span class="built_in">range</span>(pp_size),</span><br><span class="line">                                  <span class="built_in">range</span>(dp_size), <span class="built_in">range</span>(cp_size)))</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(coords) == <span class="built_in">len</span>(<span class="built_in">set</span>(coords))</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">set</span>(coords) == <span class="built_in">set</span>(expected)</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(coords) == node_count * gpus_per_node</span><br></pre></td></tr></table></figure>
+
+<p>三条不变量：<code>len(coords) == len(set(coords))</code>（单射）、<code>set(coords) == set(expected)</code>（覆盖全组合）、<code>len(coords) == world_size</code>（无进程遗漏）。少了任何一条，collective 就会跨错组。</p>
+<p><strong>第 2 段：组归属与吞吐选型</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">tp_group = &#123;<span class="number">0</span>, <span class="number">1</span>&#125;</span><br><span class="line">dp_group = &#123;<span class="number">0</span>, <span class="number">4</span>&#125;</span><br><span class="line"><span class="keyword">assert</span> tp_group &amp; dp_group == &#123;<span class="number">0</span>&#125;       <span class="comment"># rank 0 同时属于一个 TP 组与一个 DP 组</span></span><br><span class="line"></span><br><span class="line">layout_a = <span class="number">4096</span> * <span class="number">8</span> / <span class="number">2.0</span>               <span class="comment"># 假设某配置吞吐</span></span><br><span class="line">layout_b = <span class="number">4096</span> * <span class="number">8</span> / <span class="number">1.7</span></span><br><span class="line"><span class="keyword">assert</span> layout_b &gt; layout_a</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">abs</span>(layout_b / layout_a - <span class="number">2.0</span> / <span class="number">1.7</span>) &lt; <span class="number">1e-6</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>第 3 段：计算&#x2F;通信重叠</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line">compute_done = threading.Event()</span><br><span class="line">comm_seconds, compute_seconds = <span class="number">0.02</span>, <span class="number">0.05</span></span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">comm</span>():</span><br><span class="line">    time.sleep(comm_seconds)</span><br><span class="line">    compute_done.<span class="built_in">set</span>()</span><br><span class="line"></span><br><span class="line">t0 = time.perf_counter()</span><br><span class="line">c = threading.Thread(target=comm); c.start()</span><br><span class="line">time.sleep(compute_seconds); c.join()</span><br><span class="line">overlap_elapsed = time.perf_counter() - t0</span><br><span class="line">serial_elapsed = comm_seconds + compute_seconds</span><br><span class="line"><span class="keyword">assert</span> overlap_elapsed &lt; serial_elapsed</span><br><span class="line"><span class="keyword">assert</span> overlap_elapsed &gt;= compute_seconds</span><br></pre></td></tr></table></figure>
+
+<p><code>overlap_elapsed</code> 应该落在 <code>≈0.05</code> 附近而不是 <code>0.07</code>。这个断言能抓住「把通信放在同步之后」的实现错误：如果 <code>c.join()</code> 在 <code>sleep</code> 之前，<code>overlap_elapsed</code> 会变成 <code>0.07</code> 而断言失败。</p>
+<p><strong>第 4 段：慢 rank barrier</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">rank_times = [<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">2.0</span>]</span><br><span class="line">barrier = <span class="built_in">max</span>(rank_times)</span><br><span class="line"><span class="keyword">assert</span> barrier == <span class="number">2.0</span></span><br><span class="line"><span class="keyword">assert</span> barrier &gt; <span class="built_in">sum</span>(rank_times) / <span class="built_in">len</span>(rank_times)     <span class="comment"># max 严格大于 mean</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>第 5 段：两进程 gloo 验证列&#x2F;行并行数值等价</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">def</span> <span class="title function_">worker</span>(<span class="params">rank, world_size, init_method</span>):</span><br><span class="line">    dist.init_process_group(backend=<span class="string">&quot;gloo&quot;</span>, init_method=init_method,</span><br><span class="line">                            rank=rank, world_size=world_size)</span><br><span class="line">    <span class="keyword">try</span>:</span><br><span class="line">        torch.manual_seed(<span class="number">12</span>)</span><br><span class="line">        x = torch.randn(<span class="number">2</span>, <span class="number">5</span>, <span class="number">8</span>)</span><br><span class="line">        w_full = torch.randn(<span class="number">6</span>, <span class="number">8</span>)</span><br><span class="line">        reference = x @ w_full.T</span><br><span class="line"></span><br><span class="line">        <span class="comment"># 列并行</span></span><br><span class="line">        w_columns = torch.chunk(w_full, world_size, dim=<span class="number">0</span>)</span><br><span class="line">        local_output = x @ w_columns[rank].T</span><br><span class="line">        gathered = [torch.empty_like(local_output) <span class="keyword">for</span> _ <span class="keyword">in</span> <span class="built_in">range</span>(world_size)]</span><br><span class="line">        dist.all_gather(gathered, local_output)</span><br><span class="line">        column_parallel_output = torch.cat(gathered, dim=-<span class="number">1</span>)</span><br><span class="line">        <span class="keyword">assert</span> column_parallel_output.shape == (<span class="number">2</span>, <span class="number">5</span>, <span class="number">6</span>)</span><br><span class="line">        <span class="keyword">assert</span> torch.allclose(column_parallel_output, reference, atol=<span class="number">1e-5</span>, rtol=<span class="number">1e-5</span>)</span><br><span class="line"></span><br><span class="line">        <span class="comment"># 行并行</span></span><br><span class="line">        x_chunks = torch.chunk(x, world_size, dim=-<span class="number">1</span>)</span><br><span class="line">        w_row_chunks = torch.chunk(w_full, world_size, dim=-<span class="number">1</span>)</span><br><span class="line">        row_partial = x_chunks[rank] @ w_row_chunks[rank].T</span><br><span class="line">        dist.all_reduce(row_partial, op=dist.ReduceOp.SUM)</span><br><span class="line">        <span class="keyword">assert</span> row_partial.shape == (<span class="number">2</span>, <span class="number">5</span>, <span class="number">6</span>)</span><br><span class="line">        <span class="keyword">assert</span> torch.allclose(row_partial, reference, atol=<span class="number">1e-5</span>, rtol=<span class="number">1e-5</span>)</span><br><span class="line">        dist.barrier()</span><br><span class="line">    <span class="keyword">finally</span>:</span><br><span class="line">        dist.destroy_process_group()</span><br></pre></td></tr></table></figure>
+
+<p>两点值得注意：</p>
+<ol>
+<li><strong>列并行切片沿 <code>dim=0</code>（输出维）</strong>，<code>w_columns[rank]</code> 是 <code>[3,8]</code>，<code>x @ W_i^T</code> 得 <code>[2,5,3]</code>；<code>all_gather</code> 后 <code>cat(dim=-1)</code> 得 <code>[2,5,6]</code>。</li>
+<li><strong>行并行切片沿 <code>dim=-1</code>（输入维）</strong>，<code>x_chunks[rank]</code> 是 <code>[2,5,4]</code>，<code>w_row_chunks[rank]</code> 是 <code>[6,4]</code>，partial 是 <code>[2,5,6]</code>；<code>all_reduce(SUM)</code> 后直接就是完整输出，**不需要 <code>cat</code>**。</li>
+</ol>
+<p><code>file://</code> rendezvous 用临时文件实现，第 05 篇的 <code>torchrun</code> 用 <code>c10d</code>。</p>
+<p><strong>可观测结果</strong>：坐标去重后为 8 个且集合等于全组合；重叠步 ≈ <code>0.05s</code> 小于串行 <code>0.07s</code>；慢 rank barrier <code>2.0</code> 大于均值 <code>1.25</code>；两个 rank 打印的列并行最大误差与行并行最大误差都在 <code>1e-6</code> 量级。</p>
+<p><strong>说明</strong>：未验证真实 NCCL &#x2F; GPU 显存 &#x2F; 多机拓扑。</p>
+<h2 id="实验、失败注入与常见误区"><a href="#实验、失败注入与常见误区" class="headerlink" title="实验、失败注入与常见误区"></a>实验、失败注入与常见误区</h2><h3 id="常见误区"><a href="#常见误区" class="headerlink" title="常见误区"></a>常见误区</h3><p><strong>把 TP 的两次通信写成同一种</strong>。列并行要 <code>all_gather</code>（拼接），行并行要 <code>all_reduce(SUM)</code>（求和）。写反了要么形状不对，要么数值多加了 <code>K</code> 份。</p>
+<p><strong>以为 TP 能无限切</strong>。单层的通信量随 <code>tp_size</code> 增加而固化为若干次 all-reduce；<code>tp_size</code> 超过 <code>gpus_per_node</code> 后跨机通信把收益吃掉。<code>dp_size * pp_size * tp_size * cp_size == world_size</code> 是硬约束，不是「都设小一点更灵活」。</p>
+<p><strong>PP 用 <code>all_reduce</code> 传激活</strong>。所有 rank 都会参与并等待，等于把点对点变成全局同步，气泡反而更大。正确是 <code>isend/irecv</code> 或 <code>P2POp</code> + <code>batch_isend_irecv</code>。</p>
+<p><strong>把 4D 坐标写成嵌套取模但不做唯一性断言</strong>。<code>tp</code> 与 <code>dp</code> 组重叠会让 <code>all_reduce</code> 跨到不该参与的 rank。toy 的 <code>assert len(coords) == len(set(coords))</code> 就是为此。</p>
+<p><strong>认为「重叠了」等于「免费」</strong>。真实场景中通信与计算共享 SM 与内存带宽，完全重叠只在 <code>T_comm &lt;= T_compute</code> 且 kernel 之间无依赖时成立；toy 的 <code>threading</code> 只有语义意义。</p>
+<h3 id="失败注入"><a href="#失败注入" class="headerlink" title="失败注入"></a>失败注入</h3><p><strong>注入 1：坐标映射重复</strong>。把 <code>tp = rank // pp_size</code> 改成 <code>tp = rank % pp_size</code>，<code>coords</code> 出现重复，<code>len(coords) == len(set(coords))</code> 失败。这个失败会在训练时表现为某个 TP 组的 <code>all_gather</code> 收到错误的 shard，且形状正确——只能靠断言抓。</p>
+<p><strong>注入 2：行并行误用 <code>all_gather</code><strong>。<code>row_partial</code> 的形状仍是 <code>[2,5,6]</code>（因为输入已切），<code>all_gather</code> 不做求和，结果 <code>allclose(reference)</code> 失败。这是</strong>形状对但数值错</strong>的典型。</p>
+<p><strong>注入 3：通信在计算之后串行</strong>。把线程 <code>join</code> 放在 <code>sleep</code> 之前，<code>overlap_elapsed &gt;= serial_elapsed - 1e-3</code> 使断言失败。</p>
+<p><strong>注入 4：慢 rank 用均值估计 step</strong>。用 <code>sum(times)/len(times)</code> 代替 <code>max(times)</code>，会把 step 时间低估 37%（<code>1.25</code> vs <code>2.0</code>），后续的吞吐&#x2F;成本核算全部错。</p>
+<p><strong>注入 5：PP 的 micro-batch 数为 1</strong>。气泡比例 <code>(P-1)/(P+M-1)</code> 在 <code>P=4,M=1</code> 时是 <code>3/4 = 75%</code>；把 <code>M</code> 提到 8 后降到 <code>3/11 ≈ 27%</code>。用这个公式检查你的 <code>M</code> 是否真的值。</p>
+<h3 id="真实工程对照"><a href="#真实工程对照" class="headerlink" title="真实工程对照"></a>真实工程对照</h3><p><strong>Megatron-LM</strong>（<code>NVIDIA/Megatron-LM</code>）：</p>
+<ul>
+<li><code>megatron/core/tensor_parallel/layers.py</code>：<code>ColumnParallelLinear</code>（<code>gather_output</code> 控制是否接 <code>all_gather</code>）、<code>RowParallelLinear</code>（<code>input_is_parallel</code>、<code>reduce_results</code> 控制是否接 <code>all_reduce</code>）——本篇第 1&#x2F;2 段的工程版本，还包含 fused kernel 路径。</li>
+<li><code>megatron/core/pipeline_parallel/schedules.py</code>：<code>forward_backward_pipelining_without_interleaving</code>（1F1B 非交错）与 <code>...interleaving</code>（交错调度）——气泡模型 <code>(P-1)/(P+M-1)</code> 对应的调度实现。</li>
+<li><code>megatron/core/tensor_parallel/mappings.py</code>：<code>all_gather_along_first_dim</code>、<code>reduce_scatter_along_first_dim</code>、<code>_gather_along_last_dim</code>——形状沿哪个维度拼&#x2F;切。</li>
+</ul>
+<p><strong>torchtitan</strong>（<code>pytorch/torchtitan</code>）：</p>
+<ul>
+<li><code>torchtitan/distributed/parallel_dims.py</code>：<code>ParallelDims</code> 把 <code>dp_replicate</code>、<code>dp_shard</code>、<code>cp</code>、<code>tp</code>、<code>pp</code> 组装成 <code>DeviceMesh</code>，并断言 <code>world_size == product</code>。</li>
+<li><code>torchtitan/models/llama3/parallelize.py</code>：<code>colwise_parallel</code> &#x2F; <code>rowwise_parallel</code> &#x2F; <code>prepare_module_input</code> + <code>pipeline</code>（<code>pipeline_module_split</code>、<code>schedule_*_step</code>）。与 Megatron 的对应关系：<code>colwise</code>≈列并行、<code>rowwise</code>≈行并行。</li>
+<li><code>torchtitan/train.py</code>：<code>_build_model</code> 在 <code>pp</code> 下按 stage 只构建自己的层。</li>
+</ul>
+<p><strong>DeepSpeed</strong>（<code>microsoft/DeepSpeed</code>）：<code>deepspeed/module_inject/</code> 与 <code>deepspeed/runtime/pipe/</code>（<code>pipeline.py</code> 的 <code>PipeModule</code>、<code>stage</code>）——PP 的另一条实现路线，用 <code>nn.Module</code> 切分而非手写 schedule。</p>
+<p><strong>PyTorch</strong>（<code>pytorch/pytorch</code>）：<code>torch/distributed/_composable/</code> 的 <code>parallelize_module</code>、<code>SequenceParallel</code>、<code>ColwiseParallel</code>&#x2F;<code>RowwiseParallel</code>（<code>torch/distributed/tensor/parallel/</code>）——TF 风格声明式并行的官方实现；<code>torch/distributed/pipelining/</code>（torch 2.5+ 的 <code>ScheduleGPipe</code>&#x2F;<code>ScheduleInterleaved1F1B</code>）。</p>
+<p><strong>vLLM</strong>（<code>vllm-project/vllm</code>）：<code>vllm/distributed/parallel_state.py</code> 里 <code>get_tensor_model_parallel_world_size</code> 等坐标函数与 <code>vllm/model_executor/layers/linear.py</code> 的 <code>ColumnParallelLinear</code>&#x2F;<code>RowParallelLinear</code>——推理侧的同一套切法（且推理没有 backward 的 all-reduce）。</p>
+<p>以上路径以所读版本为准。</p>
+<h3 id="故障诊断手册"><a href="#故障诊断手册" class="headerlink" title="故障诊断手册"></a>故障诊断手册</h3><table>
+<thead>
+<tr>
+<th>症状</th>
+<th>首个怀疑点</th>
+<th>立刻能做的验证</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>TP 后输出形状不对</td>
+<td>列&#x2F;行的切分维度或拼回顺序错</td>
+<td>断言列并行 <code>cat</code> 后 <code>== x @ W.T</code>；行并行 <code>all_reduce</code> 后 <code>== x @ W.T</code></td>
+</tr>
+<tr>
+<td>TP 后形状对但数值差 <code>K</code> 倍</td>
+<td>行并行误用 <code>all_gather</code>；列并行误用 <code>all_reduce</code></td>
+<td>打印 partial 与 reference 的比值；断言 <code>allclose(..., atol=1e-5)</code></td>
+</tr>
+<tr>
+<td><code>.chunk()</code> 在 <code>dout</code> 不能被 <code>N</code> 整除时报错&#x2F;尾片不等</td>
+<td><code>torch.chunk</code> 按块数分，余数时块大小不等</td>
+<td>断言每片形状相等：<code>len(&#123;tuple(c.shape) for c in chunks&#125;) == 1</code>；否则先 padding</td>
+</tr>
+<tr>
+<td>4D 布局启动后某个 collective 跨错组</td>
+<td>坐标映射重复或不覆盖</td>
+<td><code>len(coords) == len(set(coords))</code> 与 <code>set(coords) == set(expected)</code></td>
+</tr>
+<tr>
+<td><code>world_size != dp*pp*tp*cp</code> 运行时才炸</td>
+<td>配置校验缺失</td>
+<td>启动前断言乘积等于 <code>world_size</code>；失败时打印各维</td>
+</tr>
+<tr>
+<td>PP 吞吐远低于预期</td>
+<td><code>micro-batch</code> 数太少，气泡占主导</td>
+<td>算 <code>(P-1)/(P+M-1)</code>；把 <code>M</code> 加倍看吞吐是否上升</td>
+</tr>
+<tr>
+<td>PP 的 <code>loss</code> 在 stage 间不匹配</td>
+<td>激活形状&#x2F;序列切分（<code>seq_len</code> 对齐）或点对点顺序</td>
+<td>打印每个 stage 的输入输出形状；用 <code>batch_isend_irecv</code> 的顺序断言</td>
+</tr>
+<tr>
+<td>重叠后 step 时间没变</td>
+<td>通信&#x2F;计算在同一条 stream 上串行</td>
+<td>用 <code>torch.cuda.Event</code> 分别量 <code>T_compute</code> 与 <code>T_comm</code>；检查是否用了独立 stream + 事件依赖</td>
+</tr>
+<tr>
+<td>慢 rank 导致全体 step 变慢</td>
+<td>某个 rank 数据慢（第 01 篇）、GPU 频率降、坏卡</td>
+<td>各 rank 打印 step 时间分布（min&#x2F;median&#x2F;p95&#x2F;max）；<code>nvidia-smi -q -d CLOCK,PERFORMANCE</code></td>
+</tr>
+<tr>
+<td>跨机 TP 后吞吐骤降</td>
+<td>TP 跨了节点，通信走网络</td>
+<td>检查 TP 组是否都在同节点（打印 <code>node</code> 与 <code>tp</code>）；把 TP 限制在 <code>gpus_per_node</code> 内</td>
+</tr>
+</tbody></table>
+<p><strong>诊断顺序</strong>：先验「坐标映射唯一覆盖」→ 再验「列&#x2F;行并行数值等价」→ 再验「micro-batch 与气泡」→ 最后才看重叠率与 step 时间。数值等价不成立时，任何吞吐优化都是在优化一个错的实现。</p>
+<h3 id="初学者停止检查"><a href="#初学者停止检查" class="headerlink" title="初学者停止检查"></a>初学者停止检查</h3><p>能默写列并行&#x2F;行并行的公式与各自的 collective；能解释为什么 TP 必须成对出现（两次通信 per block）；能算出 4D 坐标映射并说明断言哪三条不变量；能用 <code>(P-1)/(P+M-1)</code> 解释为什么 PP 需要 micro-batch；能说出慢 rank 为什么把 <code>mean</code> 换算成 <code>max</code>。</p>
+<h2 id="验收与下一篇"><a href="#验收与下一篇" class="headerlink" title="验收与下一篇"></a>验收与下一篇</h2><p>本篇可执行脚本：pytorch-training-code&#x2F;c04_model_parallel_layout.py</p>
+<p><strong>完成标准</strong>：4D 坐标映射单射且覆盖全组合；列&#x2F;行并行两进程结果与单进程 <code>x @ W.T</code> 在 <code>1e-5</code> 内一致；重叠步严格小于串行步；慢 rank barrier 用 <code>max</code> 而非 <code>mean</code>；把任一数值&#x2F;映射断言注入破坏后脚本显式失败。</p>
+<p><a href="/2026/12/13/03-data-parallel-sharding/">上一篇：数据并行与显存切分</a></p>
+<p><a href="/2026/12/13/05-elastic-fault-recovery/">下一篇：弹性训练与故障恢复：从 checkpoint 到重分片</a></p>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="reward-container">
+  <div>Buy Me a Coffee</div>
+  <button>
+    赞赏
+  </button>
+  <div class="post-reward">
+      <div>
+        <img src="/images/wechatpayme.png" alt="周淑科 微信">
+        <span>微信</span>
+      </div>
+      <div>
+        <img src="/images/alipayme.jpg" alt="周淑科 支付宝">
+        <span>支付宝</span>
+      </div>
+
+  </div>
+</div>
+
+          
+
+<div class="post-copyright">
+<ul>
+  <li class="post-copyright-author">
+      <strong>本文作者： </strong>周淑科
+  </li>
+  <li class="post-copyright-link">
+      <strong>本文链接：</strong>
+      <a href="https://zhoushuke.github.io/2026/12/13/04-model-parallel-layout/" title="PyTorch 训练系统 04 — 模型并行：Tensor Parallel、Pipeline Parallel 与并行布局">https://zhoushuke.github.io/2026/12/13/04-model-parallel-layout/</a>
+  </li>
+  <li class="post-copyright-license">
+      <strong>版权声明： </strong>本站所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="noopener" target="_blank"><i class="fab fa-fw fa-creative-commons"></i>BY-NC-SA</a> 许可协议。转载请保留原文作者及链接！
+  </li>
+</ul>
+</div>
+
+          <div class="post-tags">
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/2026/12/13/03-data-parallel-sharding/" rel="prev" title="PyTorch 训练系统 03 — 数据并行与显存切分：DDP、FSDP 与 ZeRO">
+                  <i class="fa fa-angle-left"></i> PyTorch 训练系统 03 — 数据并行与显存切分：DDP、FSDP 与 ZeRO
+                </a>
+            </div>
+            <div class="post-nav-item">
+                <a href="/2026/12/13/05-elastic-fault-recovery/" rel="next" title="PyTorch 训练系统 05 — 弹性训练与故障恢复：checkpoint、重分片与恢复账本">
+                  PyTorch 训练系统 05 — 弹性训练与故障恢复：checkpoint、重分片与恢复账本 <i class="fa fa-angle-right"></i>
+                </a>
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">周淑科</span>
+  </div>
+<div class="wordcount">
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-chart-line"></i>
+    </span>
+      <span>站点总字数：</span>
+    <span title="站点总字数">1.2m</span>
+  </span>
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-coffee"></i>
+    </span>
+      <span>站点阅读时长 &asymp;</span>
+    <span title="站点阅读时长">17:39</span>
+  </span>
+</div>
+<div class="busuanzi-count">
+    <span class="post-meta-item" id="busuanzi_container_site_uv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-user"></i>
+      </span>
+      <span class="site-uv" title="总访客量">
+        <span id="busuanzi_value_site_uv"></span>
+      </span>
+    </span>
+    <span class="post-meta-item" id="busuanzi_container_site_pv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-eye"></i>
+      </span>
+      <span class="site-pv" title="总访问量">
+        <span id="busuanzi_value_site_pv"></span>
+      </span>
+    </span>
+</div>
+  <div class="powered-by">Powered by <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a>
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="back-to-top" role="button" aria-label="返回顶部">
+    <i class="fa fa-arrow-up fa-lg"></i>
+    <span>0%</span>
+  </div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/motion.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/hexo-generator-searchdb/1.4.1/search.js" integrity="sha256-1kfA5uHPf65M5cphT2dvymhkuyHPQp5A53EGZOnOLmc=" crossorigin="anonymous"></script>
+<script src="/js/third-party/search/local-search.js"></script>
+
+
+
+
+
+
+
+  
+  <script async src="https://cn.vercount.one/js"></script>
+
+
+
+
+
+</body>
+</html>

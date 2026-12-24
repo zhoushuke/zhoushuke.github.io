@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: dark)"><meta name="generator" content="Hexo 6.2.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+
+<link rel="stylesheet" href="/css/main.css">
+
+<link rel="stylesheet" href="https://fonts.loli.net/css?family=Lato:300,300italic,400,400italic,700,700italic%7CRoboto+Mono:300,300italic,400,400italic,700,700italic&display=swap&subset=latin,latin-ext">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" integrity="sha256-5eIC48iZUHmSlSUz9XtjRyK2mzQkHScZY1WdMaoz74E=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/3.1.1/animate.min.css" integrity="sha256-PR7ttpcvz8qrF57fur/yAx1qXMFJeJFiA6pSzWi0OIE=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"zhoushuke.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":true,"version":"8.21.1","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"copycode":{"enable":true,"style":"mac"},"fold":{"enable":true,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":false,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":false,"nav":null},"stickytabs":false,"motion":{"enable":true,"async":false,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"prism":false,"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"},"path":"/search.xml","localsearch":{"enable":true,"top_n_per_article":1,"unescape":false,"preload":false}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="本篇目标：把前九篇拼成一个闭环——在线反馈能不能回流进训练、以什么门槛、怎么审计；以及一个「数据 → 预训练 → SFT → 评测 → 导出 → 重载」的端到端项目如何用清单把每一步钉死。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="PyTorch 训练系统 09 — 数据回流与端到端项目：从反馈到可复现发布">
+<meta property="og:url" content="https://zhoushuke.github.io/2026/12/13/09-data-feedback-end-to-end/index.html">
+<meta property="og:site_name" content="Z.S.K.&#39;s Records">
+<meta property="og:description" content="本篇目标：把前九篇拼成一个闭环——在线反馈能不能回流进训练、以什么门槛、怎么审计；以及一个「数据 → 预训练 → SFT → 评测 → 导出 → 重载」的端到端项目如何用清单把每一步钉死。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-13T14:04:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T08:35:38.462Z">
+<meta property="article:author" content="周淑科">
+<meta property="article:tag" content="AI-Infra">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://zhoushuke.github.io/2026/12/13/09-data-feedback-end-to-end/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":"","permalink":"https://zhoushuke.github.io/2026/12/13/09-data-feedback-end-to-end/","path":"2026/12/13/09-data-feedback-end-to-end/","title":"PyTorch 训练系统 09 — 数据回流与端到端项目：从反馈到可复现发布"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>PyTorch 训练系统 09 — 数据回流与端到端项目：从反馈到可复现发布 | Z.S.K.'s Records</title>
+  
+
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage" class="use-motion">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">Z.S.K.'s Records</p>
+      <i class="logo-line"></i>
+    </a>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+        <i class="fa fa-search fa-fw fa-lg"></i>
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="fa fa-home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/ZSK-Profile.pdf" rel="section"><i class="fa fa-user fa-fw"></i>简历</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="fa fa-tags fa-fw"></i>标签</a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="fa fa-th fa-fw"></i>分类</a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="fa fa-archive fa-fw"></i>归档</a></li><li class="menu-item menu-item-commonweal"><a href="/404.html" rel="section"><i class="fa fa-heartbeat fa-fw"></i>公益 404</a></li>
+      <li class="menu-item menu-item-search">
+        <a role="button" class="popup-trigger"><i class="fa fa-search fa-fw"></i>搜索
+        </a>
+      </li>
+  </ul>
+</nav>
+
+
+
+  <div class="search-pop-overlay">
+    <div class="popup search-popup">
+      <div class="search-header">
+        <span class="search-icon">
+          <i class="fa fa-search"></i>
+        </span>
+        <div class="search-input-container">
+          <input autocomplete="off" autocapitalize="off" maxlength="80"
+                placeholder="搜索..." spellcheck="false"
+                type="search" class="search-input">
+        </div>
+        <span class="popup-btn-close" role="button">
+          <i class="fa fa-times-circle"></i>
+        </span>
+      </div>
+      <div class="search-result-container">
+        <div class="search-result-icon">
+          <i class="fa fa-spinner fa-pulse fa-5x"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%A6%82%E5%BF%B5%E6%A6%82%E8%A7%88%EF%BC%9A%E5%89%8D%E7%BD%AE%E4%B8%8E%E8%BE%B9%E7%95%8C"><span class="nav-number">1.</span> <span class="nav-text">概念概览：前置与边界</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%9C%80%E5%B0%8F%E6%9C%BA%E5%88%B6%EF%BC%9A%E5%85%AC%E5%BC%8F%E4%B8%8E%E7%8A%B6%E6%80%81%E6%B5%81"><span class="nav-number">2.</span> <span class="nav-text">最小机制：公式与状态流</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E7%8E%B0%EF%BC%9A%E5%8F%AF%E8%BF%90%E8%A1%8C-toy"><span class="nav-number">3.</span> <span class="nav-text">实现：可运行 toy</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E9%AA%8C%E3%80%81%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5%E4%B8%8E%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.</span> <span class="nav-text">实验、失败注入与常见误区</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.1.</span> <span class="nav-text">常见误区</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5"><span class="nav-number">4.2.</span> <span class="nav-text">失败注入</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E7%9C%9F%E5%AE%9E%E5%B7%A5%E7%A8%8B%E5%AF%B9%E7%85%A7"><span class="nav-number">4.3.</span> <span class="nav-text">真实工程对照</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E6%95%85%E9%9A%9C%E8%AF%8A%E6%96%AD%E6%89%8B%E5%86%8C"><span class="nav-number">4.4.</span> <span class="nav-text">故障诊断手册</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%88%9D%E5%AD%A6%E8%80%85%E5%81%9C%E6%AD%A2%E6%A3%80%E6%9F%A5"><span class="nav-number">4.5.</span> <span class="nav-text">初学者停止检查</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%AA%8C%E6%94%B6%E4%B8%8E%E4%B8%8B%E4%B8%80%E7%AF%87"><span class="nav-number">5.</span> <span class="nav-text">验收与下一篇</span></a></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+    <img class="site-author-image" itemprop="image" alt="周淑科"
+      src="/images/avatar.gif">
+  <p class="site-author-name" itemprop="name">周淑科</p>
+  <div class="site-description" itemprop="description">Better Later Than Never</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">246</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="cc-license animated" itemprop="license">
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" class="cc-opacity" rel="noopener" target="_blank"><img src="https://cdnjs.cloudflare.com/ajax/libs/creativecommons-vocabulary/2020.11.3/assets/license_badges/small/by_nc_sa.svg" alt="Creative Commons"></a>
+  </div>
+
+        </div>
+      </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://zhoushuke.github.io/2026/12/13/09-data-feedback-end-to-end/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="周淑科">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="Z.S.K.'s Records">
+      <meta itemprop="description" content="Better Later Than Never">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="PyTorch 训练系统 09 — 数据回流与端到端项目：从反馈到可复现发布 | Z.S.K.'s Records">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          PyTorch 训练系统 09 — 数据回流与端到端项目：从反馈到可复现发布
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+
+      <time title="创建时间：2026-12-13 22:04:00" itemprop="dateCreated datePublished" datetime="2026-12-13T22:04:00+08:00">2026-12-13</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/AI-Infra/" itemprop="url" rel="index"><span itemprop="name">AI-Infra</span></a>
+        </span>
+    </span>
+
+  
+    <span class="post-meta-item" title="阅读次数" id="busuanzi_container_page_pv">
+      <span class="post-meta-item-icon">
+        <i class="far fa-eye"></i>
+      </span>
+      <span class="post-meta-item-text">阅读次数：</span>
+      <span id="busuanzi_value_page_pv"></span>
+    </span>
+    <span class="post-meta-break"></span>
+    <span class="post-meta-item" title="本文字数">
+      <span class="post-meta-item-icon">
+        <i class="far fa-file-word"></i>
+      </span>
+      <span class="post-meta-item-text">本文字数：</span>
+      <span>13k</span>
+    </span>
+    <span class="post-meta-item" title="阅读时长">
+      <span class="post-meta-item-icon">
+        <i class="far fa-clock"></i>
+      </span>
+      <span class="post-meta-item-text">阅读时长 &asymp;</span>
+      <span>11 分钟</span>
+    </span>
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>本篇目标：把前九篇拼成一个闭环——在线反馈能不能回流进训练、以什么门槛、怎么审计；以及一个「数据 → 预训练 → SFT → 评测 → 导出 → 重载」的端到端项目如何用清单把每一步钉死。</p>
+</blockquote>
+<span id="more"></span>
+
+<h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：第 01 篇的数据 manifest 与去重、第 06 篇的模板与 SFT、第 07 篇的后训练指标、第 08 篇的评测与导出清单、第 05 篇的恢复账本。</p>
+<p><strong>本篇边界</strong>：CPU 上的反馈过滤 + 审计 + 端到端流水线。真实线上日志采集、标注质量控制（多人一致性）、A&#x2F;B 实验与灰度、回滚机制未实测。文中对「真实工程」只做路径对照。</p>
+<p><strong>数据回流的四条门槛</strong>（本篇最小可用版本）：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">1. 合规：pii == False，且 approved == True</span><br><span class="line">2. 去重：同一文本（归一化后小写）只进一次</span><br><span class="line">3. 审计：feedback 与 holdout 有交集则整批拒绝（抛错）</span><br><span class="line">4. 可追溯：每条记录带 id、source、label、以及进入训练的批次号</span><br></pre></td></tr></table></figure>
+
+<p><strong>为什么「审计」不是可选项</strong>。反馈数据是「模型答错后被人工修正」的样本，天然与评测集的难度分布重叠——把 holdout 的题修好再喂进训练，等于把考卷提前发给学生。<code>audit_transition(holdout, candidate)</code> 在交集非空时抛 <code>ValueError</code>，这是<strong>整批拒绝</strong>而不是「删掉交集那几条」：后者会静默改变候选集的分布，且无法解释为什么这一步的补丁让分数下降。</p>
+<p><strong>容量与增益的账本</strong>（第 25 篇的原始框架）：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">N_d   领域 d 的样本总量</span><br><span class="line">A_d   审计通过率（approved 且无 PII 且去重后）</span><br><span class="line">P_d   进入训练的比例（通过门槛的采样比例）</span><br><span class="line">approved_d = N_d * A_d * P_d</span><br><span class="line">gain_d = Acc_&#123;d,new&#125; - Acc_&#123;d,baseline&#125;</span><br></pre></td></tr></table></figure>
+
+<p>toy 用 <code>N_d = 1200, A_d = 0.92, P_d = 0.85</code> 得 <code>approved_d = 938.4</code>，用 <code>0.71 - 0.65</code> 得 <code>gain_d = 0.06</code>。这两个数字必须在报告里成对出现：只有 <code>gain_d</code> 没有 <code>approved_d</code>，你无法判断「是数据不够还是数据无用」；只有 <code>approved_d</code> 没有 <code>gain_d</code>，那是一次没有结论的数据工程。</p>
+<p><strong>端到端项目的最小状态清单</strong>（第 00 篇六类状态的项目化）：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">data manifest      data_sha</span><br><span class="line">model config       model_shape / template_sha / tokenizer_sha</span><br><span class="line">training           step / lr / precision / global_batch</span><br><span class="line">eval               per-domain accuracy</span><br><span class="line">export             manifest with 7 required fields</span><br><span class="line">reload             eval logits allclose 1e-7</span><br></pre></td></tr></table></figure>
+
+<p><strong>为什么端到端要在一个 toy 里跑</strong>。每一步单独看都对，串起来仍会出三类问题：<strong>形状&#x2F;接口错</strong>（上一步产出下一样输入不匹配）、<strong>状态没传</strong>（config&#x2F;step&#x2F;hash 丢了）、<strong>数值漂移</strong>（导出&#x2F;重载后 logits 差超阈值）。toy 用「同一份 <code>eval_x</code> 在导出前后比较」把第三类钉死：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">eval_before = model(eval_x)</span><br><span class="line">... save / reload ...</span><br><span class="line">eval_after  = reloaded(eval_x)</span><br><span class="line">assert allclose(eval_before, eval_after, atol=1e-7, rtol=1e-7)</span><br></pre></td></tr></table></figure>
+
+<p><strong>与「发布」的关系</strong>：端到端通过的判据不是「脚本跑完」，而是「别人拿到这个 manifest 能复现出同样结果」。所以发布前必须检查：<code>data_sha</code>、<code>model_shape</code>、<code>seed</code>、<code>step</code> 都在 manifest 里；缺一个，复现就要靠猜。</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p><strong>1. 过滤流水线的状态转移</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">for row in feedback:</span><br><span class="line">    if row.pii or not row.approved: reject(&quot;compliance&quot;)</span><br><span class="line">    key = normalize(row.text)                 # strip().lower()</span><br><span class="line">    if key in seen: reject(&quot;duplicate&quot;)</span><br><span class="line">    seen.add(key); accept(row)</span><br></pre></td></tr></table></figure>
+
+<p>三条断言：被拒的记录不出现在 <code>train_candidates</code>；<code>seen</code> 跨所有 rank&#x2F;批次共享（否则去重失效）；重复文本保留的是<strong>第一条</strong>（顺序确定）。</p>
+<p><strong>2. 审计函数</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">audit_transition(holdout, candidate):</span><br><span class="line">    leak = holdout ∩ candidate</span><br><span class="line">    if leak != ∅: raise ValueError(&quot;illegal feedback migration: holdout intersection&quot;)</span><br><span class="line">    return sorted(candidate)</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">holdout_keys = &#123;&quot;hard case&quot;&#125;</span><br><span class="line">feedback_keys = &#123;&quot;hard case&quot;, &quot;new case&quot;&#125;</span><br><span class="line">-&gt; leak = &#123;&quot;hard case&quot;&#125; -&gt; 抛错</span><br><span class="line">audit_transition(holdout_keys, &#123;&quot;new case&quot;&#125;) -&gt; [&quot;new case&quot;]</span><br></pre></td></tr></table></figure>
+
+<p>第二条（无交集）必须返回排序后的列表，<strong>顺序确定</strong>才能让下一步的分片可复现（第 01 篇 <code>r::D</code>）。</p>
+<p><strong>3. 容量&#x2F;增益账本</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">approved_d = N_d * A_d * P_d</span><br><span class="line">gain_d     = Acc_&#123;d,new&#125; - Acc_&#123;d,baseline&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>4. 端到端的状态流</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">init -&gt; pretrain(5 steps) -&gt; SFT(3 steps) -&gt; eval -&gt; export -&gt; reload -&gt; eval_again</span><br><span class="line">每段产出：loss 值、形状、manifest 字段</span><br><span class="line">比较点：pretrain loss（finite）、SFT loss（finite）、</span><br><span class="line">        eval logits 导出前后 allclose(1e-7)、manifest step/data_sha</span><br></pre></td></tr></table></figure>
+
+<p><strong>5. 预训练与 SFT 的 loss 关系</strong>：toy 里预训练用 <code>mse_loss(model(data), target)</code> 5 步，然后 SFT 用另一个 <code>sft_target</code> 3 步。这个设计刻意让「SFT 阶段的 loss」<strong>不再与预训练 loss 可比</strong>——它们优化的是不同目标。端到端报告里不能把两个 loss 画在同一条曲线上。</p>
+<p><strong>6. 模板与 mask 在端到端里的位置</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">template_ids = [1,2,3,4,5]</span><br><span class="line">labels = [-100,-100,-100,4,5]      # 前 3 个 prefix 不进 loss</span><br><span class="line">valid_target_mask.sum() == 2</span><br></pre></td></tr></table></figure>
+
+<p>端到端里保留这一步，是为了让「mask 语义在第 06 篇学过、在端到端里没被简化掉」这件事有断言。真实项目里这通常是 <code>collator</code> 的输出。</p>
+<p><strong>7. manifest 字段与最终交付</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">&#123;checkpoint_sha256, model_config, tokenizer_sha256, template_sha256,</span><br><span class="line"> dtype, format, export_schema&#125;</span><br></pre></td></tr></table></figure>
+
+<p>toy 在端到端末尾再检查一次「缺 <code>export_schema</code> → 检出」，确保清单校验在流水线末端仍然生效（而不是只在第 08 篇的独立脚本里生效）。</p>
+<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><p>完整脚本：<code>c09_data_feedback_end_to_end.py</code>。</p>
+<p><strong>第 1 段：反馈过滤</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br></pre></td><td class="code"><pre><span class="line">feedback = [</span><br><span class="line">    &#123;<span class="string">&quot;id&quot;</span>: <span class="string">&quot;f1&quot;</span>, <span class="string">&quot;text&quot;</span>: <span class="string">&quot;bad instruction&quot;</span>, <span class="string">&quot;label&quot;</span>: <span class="string">&quot;corrected&quot;</span>, <span class="string">&quot;source&quot;</span>: <span class="string">&quot;human&quot;</span>,</span><br><span class="line">     <span class="string">&quot;pii&quot;</span>: <span class="literal">False</span>, <span class="string">&quot;approved&quot;</span>: <span class="literal">True</span>&#125;,</span><br><span class="line">    &#123;<span class="string">&quot;id&quot;</span>: <span class="string">&quot;f2&quot;</span>, <span class="string">&quot;text&quot;</span>: <span class="string">&quot;bad instruction&quot;</span>, <span class="string">&quot;label&quot;</span>: <span class="string">&quot;corrected&quot;</span>, <span class="string">&quot;source&quot;</span>: <span class="string">&quot;human&quot;</span>,</span><br><span class="line">     <span class="string">&quot;pii&quot;</span>: <span class="literal">False</span>, <span class="string">&quot;approved&quot;</span>: <span class="literal">True</span>&#125;,</span><br><span class="line">    &#123;<span class="string">&quot;id&quot;</span>: <span class="string">&quot;f3&quot;</span>, <span class="string">&quot;text&quot;</span>: <span class="string">&quot;private user data&quot;</span>, <span class="string">&quot;label&quot;</span>: <span class="literal">None</span>, <span class="string">&quot;source&quot;</span>: <span class="string">&quot;log&quot;</span>,</span><br><span class="line">     <span class="string">&quot;pii&quot;</span>: <span class="literal">True</span>, <span class="string">&quot;approved&quot;</span>: <span class="literal">False</span>&#125;,</span><br><span class="line">]</span><br><span class="line"></span><br><span class="line">seen = <span class="built_in">set</span>()</span><br><span class="line">train_candidates = []</span><br><span class="line"><span class="keyword">for</span> row <span class="keyword">in</span> feedback:</span><br><span class="line">    <span class="keyword">if</span> row[<span class="string">&quot;pii&quot;</span>] <span class="keyword">or</span> <span class="keyword">not</span> row[<span class="string">&quot;approved&quot;</span>]:</span><br><span class="line">        <span class="keyword">continue</span></span><br><span class="line">    key = row[<span class="string">&quot;text&quot;</span>].strip().lower()</span><br><span class="line">    <span class="keyword">if</span> key <span class="keyword">in</span> seen:</span><br><span class="line">        <span class="keyword">continue</span></span><br><span class="line">    seen.add(key)</span><br><span class="line">    train_candidates.append(row)</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> [r[<span class="string">&quot;id&quot;</span>] <span class="keyword">for</span> r <span class="keyword">in</span> train_candidates] == [<span class="string">&quot;f1&quot;</span>]</span><br></pre></td></tr></table></figure>
+
+<p><code>f3</code> 被两条规则同时拒绝（<code>pii=True</code>、<code>approved=False</code>），<code>f2</code> 被去重拒绝。断言的是 <code>[&quot;f1&quot;]</code> 而不是「长度 1」——<strong>id 顺序确定</strong>才能让下游分片可复现。</p>
+<p><strong>第 2 段：审计</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line">holdout_keys = &#123;<span class="string">&quot;hard case&quot;</span>&#125;</span><br><span class="line">feedback_keys = &#123;<span class="string">&quot;hard case&quot;</span>, <span class="string">&quot;new case&quot;</span>&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">audit_transition</span>(<span class="params">holdout, candidate</span>):</span><br><span class="line">    leak = holdout &amp; candidate</span><br><span class="line">    <span class="keyword">if</span> leak:</span><br><span class="line">        <span class="keyword">raise</span> ValueError(<span class="string">&quot;illegal feedback migration: holdout intersection&quot;</span>)</span><br><span class="line">    <span class="keyword">return</span> <span class="built_in">sorted</span>(candidate)</span><br><span class="line"></span><br><span class="line"><span class="keyword">try</span>:</span><br><span class="line">    audit_transition(holdout_keys, feedback_keys)</span><br><span class="line"><span class="keyword">except</span> ValueError <span class="keyword">as</span> exc:</span><br><span class="line">    <span class="built_in">print</span>(<span class="string">&quot;illegal migration rejected:&quot;</span>, exc)</span><br><span class="line"><span class="keyword">else</span>:</span><br><span class="line">    <span class="keyword">raise</span> AssertionError(<span class="string">&quot;holdout leakage was accepted&quot;</span>)</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> audit_transition(holdout_keys, &#123;<span class="string">&quot;new case&quot;</span>&#125;) == [<span class="string">&quot;new case&quot;</span>]</span><br></pre></td></tr></table></figure>
+
+<p><strong>第 3 段：容量与增益账本</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">N_d, A_d, P_d = <span class="number">1200</span>, <span class="number">0.92</span>, <span class="number">0.85</span></span><br><span class="line">approved_d = N_d * A_d * P_d         <span class="comment"># 938.4</span></span><br><span class="line"><span class="keyword">assert</span> <span class="number">0</span> &lt; approved_d &lt;= N_d</span><br><span class="line">gain_d = <span class="number">0.71</span> - <span class="number">0.65</span>                  <span class="comment"># 0.06</span></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">abs</span>(gain_d - <span class="number">0.06</span>) &lt; <span class="number">1e-12</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>第 4 段：端到端流水线</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@dataclass</span></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">Manifest</span>:</span><br><span class="line">    data_sha: <span class="built_in">str</span></span><br><span class="line">    model_shape: <span class="built_in">tuple</span></span><br><span class="line">    seed: <span class="built_in">int</span></span><br><span class="line">    step: <span class="built_in">int</span></span><br><span class="line"></span><br><span class="line">torch.manual_seed(<span class="number">123</span>)</span><br><span class="line">model = torch.nn.Linear(<span class="number">4</span>, <span class="number">1</span>)</span><br><span class="line">data = torch.randn(<span class="number">16</span>, <span class="number">4</span>)</span><br><span class="line">target = torch.randn(<span class="number">16</span>, <span class="number">1</span>)</span><br><span class="line">opt = torch.optim.AdamW(model.parameters(), lr=<span class="number">0.01</span>)</span><br><span class="line"></span><br><span class="line">initial_loss = <span class="literal">None</span></span><br><span class="line"><span class="keyword">for</span> step <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">5</span>):</span><br><span class="line">    opt.zero_grad(set_to_none=<span class="literal">True</span>)</span><br><span class="line">    pretrain_loss = torch.nn.functional.mse_loss(model(data), target)</span><br><span class="line">    <span class="keyword">if</span> step == <span class="number">0</span>:</span><br><span class="line">        initial_loss = pretrain_loss.item()</span><br><span class="line">    pretrain_loss.backward()</span><br><span class="line">    opt.step()</span><br><span class="line"><span class="keyword">assert</span> torch.isfinite(pretrain_loss)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;pretraining loss&quot;</span>, initial_loss, <span class="string">&quot;-&gt;&quot;</span>, pretrain_loss.item())</span><br></pre></td></tr></table></figure>
+
+<p>SFT 段：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line">template_ids = torch.tensor([<span class="number">1</span>, <span class="number">2</span>, <span class="number">3</span>, <span class="number">4</span>, <span class="number">5</span>])</span><br><span class="line">labels = template_ids.clone()</span><br><span class="line">labels[:<span class="number">3</span>] = -<span class="number">100</span></span><br><span class="line">valid_target_mask = labels != -<span class="number">100</span></span><br><span class="line"><span class="keyword">assert</span> valid_target_mask.<span class="built_in">sum</span>().item() == <span class="number">2</span></span><br><span class="line">sft_target = torch.randn(<span class="number">16</span>, <span class="number">1</span>)</span><br><span class="line"><span class="keyword">for</span> _ <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">3</span>):</span><br><span class="line">    opt.zero_grad(set_to_none=<span class="literal">True</span>)</span><br><span class="line">    sft_loss = torch.nn.functional.mse_loss(model(data), sft_target)</span><br><span class="line">    sft_loss.backward()</span><br><span class="line">    opt.step()</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;SFT loss&quot;</span>, sft_loss.item(),</span><br><span class="line">      <span class="string">&quot;valid assistant/eos labels&quot;</span>, valid_target_mask.<span class="built_in">sum</span>().item())</span><br></pre></td></tr></table></figure>
+
+<p>导出与重载：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br></pre></td><td class="code"><pre><span class="line">eval_x = data[:<span class="number">3</span>]</span><br><span class="line">eval_before = model(eval_x).detach().clone()</span><br><span class="line"></span><br><span class="line">manifest = Manifest(<span class="string">&quot;toy-data-v1&quot;</span>, <span class="built_in">tuple</span>(model.weight.shape), <span class="number">123</span>, <span class="number">8</span>)</span><br><span class="line"><span class="keyword">with</span> tempfile.TemporaryDirectory() <span class="keyword">as</span> tmp:</span><br><span class="line">    export_path = os.path.join(tmp, <span class="string">&quot;toy-end-to-end.pt&quot;</span>)</span><br><span class="line">    torch.save(&#123;<span class="string">&quot;model&quot;</span>: model.state_dict(), <span class="string">&quot;manifest&quot;</span>: manifest.__dict__&#125;, export_path)</span><br><span class="line">    loaded = torch.load(export_path, weights_only=<span class="literal">False</span>)</span><br><span class="line"></span><br><span class="line">reloaded = torch.nn.Linear(<span class="number">4</span>, <span class="number">1</span>)</span><br><span class="line">reloaded.load_state_dict(loaded[<span class="string">&quot;model&quot;</span>])</span><br><span class="line">eval_after = reloaded(eval_x).detach()</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> loaded[<span class="string">&quot;manifest&quot;</span>][<span class="string">&quot;step&quot;</span>] == <span class="number">8</span></span><br><span class="line"><span class="keyword">assert</span> loaded[<span class="string">&quot;manifest&quot;</span>][<span class="string">&quot;data_sha&quot;</span>] == <span class="string">&quot;toy-data-v1&quot;</span></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">tuple</span>(loaded[<span class="string">&quot;model&quot;</span>][<span class="string">&quot;weight&quot;</span>].shape) == (<span class="number">1</span>, <span class="number">4</span>)</span><br><span class="line"><span class="keyword">assert</span> torch.isfinite(eval_after).<span class="built_in">all</span>()</span><br><span class="line"><span class="keyword">assert</span> torch.allclose(eval_before, eval_after, atol=<span class="number">1e-7</span>, rtol=<span class="number">1e-7</span>)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;export/reload logits max error&quot;</span>, (eval_before - eval_after).<span class="built_in">abs</span>().<span class="built_in">max</span>().item())</span><br><span class="line"></span><br><span class="line">final_loss = torch.nn.functional.mse_loss(reloaded(eval_x), target[:<span class="number">3</span>])</span><br><span class="line"><span class="keyword">assert</span> torch.isfinite(final_loss)</span><br></pre></td></tr></table></figure>
+
+<p>这里的 <code>weights_only=False</code> 是因为我们存了 <code>manifest</code> 这个 <code>dict</code>（含 <code>tuple</code>）。生产上应只存 <code>state_dict</code> 与 JSON 可序列化的 manifest，并用 <code>weights_only=True</code>（第 08 篇）。</p>
+<p><strong>第 5 段：端到端失败注入——漏字段</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">export_manifest = &#123;<span class="string">&quot;checkpoint_sha256&quot;</span>: <span class="string">&quot;a&quot;</span>, <span class="string">&quot;model_config&quot;</span>: <span class="string">&quot;config.json&quot;</span>,</span><br><span class="line">                   <span class="string">&quot;tokenizer_sha256&quot;</span>: <span class="string">&quot;b&quot;</span>, <span class="string">&quot;template_sha256&quot;</span>: <span class="string">&quot;c&quot;</span>,</span><br><span class="line">                   <span class="string">&quot;dtype&quot;</span>: <span class="string">&quot;bfloat16&quot;</span>, <span class="string">&quot;format&quot;</span>: <span class="string">&quot;safetensors&quot;</span>&#125;</span><br><span class="line">required = &#123;<span class="string">&quot;checkpoint_sha256&quot;</span>, <span class="string">&quot;model_config&quot;</span>, <span class="string">&quot;tokenizer_sha256&quot;</span>,</span><br><span class="line">            <span class="string">&quot;template_sha256&quot;</span>, <span class="string">&quot;dtype&quot;</span>, <span class="string">&quot;format&quot;</span>, <span class="string">&quot;export_schema&quot;</span>&#125;</span><br><span class="line"><span class="keyword">assert</span> required - <span class="built_in">set</span>(export_manifest) == &#123;<span class="string">&quot;export_schema&quot;</span>&#125;</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;manifest missing export_schema detected&quot;</span>)</span><br></pre></td></tr></table></figure>
+
+<p><strong>可观测结果</strong>：<code>train_candidates == [&quot;f1&quot;]</code>；含 holdout 交集的迁移抛出 <code>ValueError</code>、无交集返回 <code>[&quot;new case&quot;]</code>；<code>approved_d = 938.4</code>、<code>gain_d = 0.06</code>；预训练 5 步与 SFT 3 步的 loss 均有限且打印；<code>valid_target_mask</code> 恰好 2；<code>export/reload logits max error</code> 为 <code>0.0</code>；manifest 的 <code>step == 8</code>、<code>data_sha == &quot;toy-data-v1&quot;</code>、<code>weight.shape == (1,4)</code>；漏 <code>export_schema</code> 被检出。</p>
+<h2 id="实验、失败注入与常见误区"><a href="#实验、失败注入与常见误区" class="headerlink" title="实验、失败注入与常见误区"></a>实验、失败注入与常见误区</h2><h3 id="常见误区"><a href="#常见误区" class="headerlink" title="常见误区"></a>常见误区</h3><p><strong>把线上日志直接当训练数据</strong>。未审核的日志可能含 PII、含模型自己的输出（自我强化）、含与 holdout 重叠的题。三条门槛（合规、去重、审计）缺一不可。</p>
+<p><strong>审计时「删掉交集那几条」而非整批拒绝</strong>。删掉后候选集分布变了，且无法解释后续分数变化；整批拒绝会强迫人去看「为什么会出现交集」——通常是 holdout 管理出了问题。</p>
+<p><strong>反馈数据与线上分布不同</strong>。反馈只覆盖「用户遇到并报错的」那部分，是有偏样本；toy 用 <code>A_d/P_d</code> 把「能进入训练的比例」显式记账，就是为了不让「回流 1 万条」变成「有效 100 条」。</p>
+<p>**只看 <code>gain_d</code> 不看 <code>approved_d</code>**。两者成对出现才有因果解释：<code>approved_d</code> 小 → 数据不够；<code>approved_d</code> 大但 <code>gain_d ≈ 0</code> → 数据无用或方向错。</p>
+<p><strong>端到端里把预训练 loss 与 SFT loss 画一条曲线</strong>。它们优化不同目标、不同量级；连起来看会得出「SFT 之后 loss 上升就是变差」的错误结论。</p>
+<p><strong>端到端不验 reload</strong>。<code>torch.save</code> 成功不等于「能被别人加载出同样结果」；<code>weights_only=True</code> 的可加载性、<code>manifest</code> 的完整性、<code>eval_x</code> 上 logits 的一致性都要测。</p>
+<p><strong>把 manifest 当注释</strong>。<code>data_sha</code>&#x2F;<code>step</code>&#x2F;<code>seed</code> 是复现的三把钥匙；缺一个，复现就只能靠猜。toy 在 <code>loaded[&quot;manifest&quot;]</code> 上逐字段断言。</p>
+<p><strong>用 <code>torch.save</code> 存自定义对象</strong>。<code>weights_only=True</code> 会拒绝；生产上应存 <code>state_dict</code> + JSON manifest（第 08 篇）。</p>
+<h3 id="失败注入"><a href="#失败注入" class="headerlink" title="失败注入"></a>失败注入</h3><p><strong>注入 1：<code>f3</code> 被放行</strong>。去掉 <code>if row[&quot;pii&quot;] or not row[&quot;approved&quot;]: continue</code>，<code>train_candidates</code> 变成 <code>[&quot;f1&quot;,&quot;f2&quot;,&quot;f3&quot;]</code>（若去重仍生效）。断言 <code>== [&quot;f1&quot;]</code> 失败，暴露合规门槛失效。</p>
+<p><strong>注入 2：重排 <code>feedback</code> 顺序</strong>。把 <code>f2</code>&#x2F;<code>f3</code> 放前面，<code>train_candidates</code> 仍是 <code>[&quot;f1&quot;]</code>（因为 <code>f1</code> 未变），但若把 <code>f1</code> 与 <code>f2</code> 文本改成不同而 <code>f2</code> 也合格，顺序会影响结果——<strong>所以过滤必须在单进程、单顺序下完成</strong>，并记录输入列表的 hash。</p>
+<p><strong>注入 3：holdout 交集</strong>（见上）——<code>ValueError</code>。</p>
+<p><strong>注入 4：<code>audit_transition</code> 返回未排序</strong>。把 <code>sorted(candidate)</code> 改成 <code>list(candidate)</code>（<code>set</code> 迭代序不确定），下游分片跨进程不一致；用 <code>== [&quot;new case&quot;]</code> 这种确定性断言（多元素时）能抓到。</p>
+<p><strong>注入 5：导出后不比对 logits</strong>。把 <code>allclose(atol=1e-7)</code> 删掉，若此时权重做了 <code>.half()</code> 转 <code>.float()</code> 的回写，<code>eval_before</code> 与 <code>eval_after</code> 的差会到 <code>1e-3</code> 量级——<strong>必须断言</strong>才能发现。</p>
+<p><strong>注入 6：遗漏 manifest 字段</strong>（见上）——<code>required - set(...)</code> 非空。</p>
+<p><strong>注入 7：<code>step</code> 不递增</strong>。端到端里 <code>Manifest(..., step=8)</code> 若写成 <code>step=0</code>，<code>loaded[&quot;manifest&quot;][&quot;step&quot;] == 8</code> 失败，暴露「manifest 没跟着训练走」。</p>
+<h3 id="真实工程对照"><a href="#真实工程对照" class="headerlink" title="真实工程对照"></a>真实工程对照</h3><p><strong>数据回流与质量门槛</strong>：</p>
+<ul>
+<li>HuggingFace <code>datasets</code>（<code>huggingface/datasets</code>）：<code>load_dataset</code>&#x2F;<code>push_to_dataset</code>、<code>Dataset.filter</code>&#x2F;<code>map</code>（<code>num_proc</code>）、<code>DatasetInfo</code>（版本化 schema）——回流数据的「manifest + 过滤」载体。</li>
+<li>MosaicML <code>StreamingDataset</code>（<code>mosaicml/streaming</code>）：分片 + 流式 + <code>upload</code>；<code>streaming/base/dataset.py</code> 的 <code>state_dict</code>&#x2F;<code>load_state_dict</code>——数据游标进 checkpoint 的另一种实现。</li>
+<li>合规与 PII：<code>presidio</code>（<code>microsoft/presidio</code>）的 PII 检测、各家的数据卡（Data Card）与许可字段。</li>
+</ul>
+<p><strong>端到端训练&#x2F;后训练管线</strong>：</p>
+<ul>
+<li>torchtitan（<code>pytorch/torchtitan</code>）：<code>torchtitan/train.py</code> 的 <code>Trainer</code> 流程（build model&#x2F;dataloader&#x2F;optimizer → <code>train_step</code> → checkpoint）与 <code>torchtitan/components/checkpoint.py</code> 的清单式保存——本篇端到端结构的最接近工程对照。</li>
+<li>TRL（<code>huggingface/trl</code>）：<code>trl/scripts/sft.py</code>、<code>trl/scripts/dpo.py</code>、<code>trl/scripts/grpo.py</code>（把 SFT&#x2F;DPO&#x2F;GRPO 抽成可运行脚本 + 配置）——「数据 → 训练 → 指标」的脚本化流水线。</li>
+<li>nanotron（<code>huggingface/nanotron</code>）：<code>src/nanotron/train.py</code> 的 <code>distributed_config</code>、<code>tensor_parallel</code>、<code>pipeline_parallel</code>，以及 <code>run_train.py</code> 的配置驱动。</li>
+<li>Megatron-LM（<code>NVIDIA/Megatron-LM</code>）：<code>pretrain_gpt.py</code> &#x2F; <code>examples/</code> 下的 SFT 与 RLHF 脚本。</li>
+</ul>
+<p><strong>评测与发布门禁</strong>：</p>
+<ul>
+<li>EleutherAI <code>lm-evaluation-harness</code>（<code>lm_eval/evaluator.py</code>）：作为发布前的评测门禁；<code>lm_eval/tasks/</code> 的 <code>mmlu</code>&#x2F;<code>gsm8k</code> 常被用作「能力回归」。</li>
+<li><code>vLLM</code>（<code>vllm/config.py</code> 的 <code>ModelConfig</code>、<code>vllm/model_executor/weight_utils.py</code>）与 <code>safetensors</code>（<code>safetensors/torch.py</code> 的 <code>save_file</code>）：导出的目标格式与加载器。</li>
+<li>HuggingFace <code>transformers</code>（<code>modeling_utils.py</code> 的 <code>save_pretrained</code>&#x2F;<code>from_pretrained</code>、<code>generation_config.json</code>）：模型发布的标准形态。</li>
+</ul>
+<p><strong>可观测与发布记录</strong>：</p>
+<ul>
+<li><code>torch.utils.tensorboard</code> &#x2F; <code>torch.profiler</code>（<code>profiler.py</code> 的 <code>export_chrome_trace</code>）；</li>
+<li>MLflow &#x2F; Weights &amp; Biases 的 run&#x2F;config&#x2F;artifact 概念：<code>run</code> 对应「一次实验」，<code>artifact</code> 对应「manifest + 文件」。本篇的 <code>Manifest</code> dataclass 就是它们的最小字段集。</li>
+</ul>
+<p>以上路径以所读版本为准，仓库迭代会重命名文件。</p>
+<h3 id="故障诊断手册"><a href="#故障诊断手册" class="headerlink" title="故障诊断手册"></a>故障诊断手册</h3><table>
+<thead>
+<tr>
+<th>症状</th>
+<th>首个怀疑点</th>
+<th>立刻能做的验证</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>回流后指标暴涨但线上没变</td>
+<td>holdout 泄漏、反馈来自评测题</td>
+<td><code>audit_transition</code> 交集；比对 <code>data_sha</code> 与评测集版本</td>
+</tr>
+<tr>
+<td>回流后指标反而下降</td>
+<td>未过滤的噪声数据、模板不一致</td>
+<td>打印 <code>train_candidates</code> 的 <code>source</code>&#x2F;<code>label</code> 分布；对比模板 hash</td>
+</tr>
+<tr>
+<td>合规风险（PII 进训练）</td>
+<td>过滤门槛缺失或顺序错</td>
+<td>断言 <code>pii/approved</code> 检查在 <code>seen.add</code> 之前；抽样人工复核</td>
+</tr>
+<tr>
+<td>同一批反馈重复进入两次</td>
+<td>去重跨进程失效</td>
+<td>断言 <code>seen</code> 是单进程共享；打印每次进入训练的 <code>text</code> hash 集合</td>
+</tr>
+<tr>
+<td><code>approved_d</code> 远小于预期</td>
+<td><code>A_d</code> 或 <code>P_d</code> 被低估、审计过严</td>
+<td>分解 <code>A_d</code>（合规通过率）与 <code>P_d</code>（采样率）；逐条打印拒绝原因</td>
+</tr>
+<tr>
+<td><code>gain_d ≈ 0</code> 但 <code>approved_d</code> 很大</td>
+<td>数据方向错（模型已会）、分布偏移</td>
+<td>按域拆 <code>gain_d</code>；看新数据的难度分布与 baseline 错误分布是否重合</td>
+</tr>
+<tr>
+<td>端到端跑完但复现不出</td>
+<td>manifest 缺 <code>data_sha</code>&#x2F;<code>seed</code>&#x2F;<code>step</code>&#x2F;<code>model_shape</code></td>
+<td>逐字段断言；用 manifest 重新起一次作业看是否得到同样的 eval</td>
+</tr>
+<tr>
+<td>导出后 logits 漂移</td>
+<td>dtype&#x2F;tokenizer&#x2F;template 版本变化</td>
+<td><code>allclose(eval_before, eval_after, atol=1e-7)</code>；比对三个 sha</td>
+</tr>
+<tr>
+<td>reload 报错「无法反序列化」</td>
+<td>存了自定义对象、<code>weights_only=True</code></td>
+<td>只存 <code>state_dict</code> + JSON manifest；改 <code>weights_only=True</code></td>
+</tr>
+<tr>
+<td>端到端 loss 曲线「SFT 后上升」</td>
+<td>预训练与 SFT 的 loss 不可比</td>
+<td>分开绘图；对齐目标函数与分母（第 06 篇 <code>N_assistant</code>）</td>
+</tr>
+<tr>
+<td>发布包缺文件</td>
+<td>清单字段缺失</td>
+<td><code>required - set(manifest)</code> 断言；CI 门禁跑一次 <code>validate_manifest</code></td>
+</tr>
+<tr>
+<td>同样的配置两次结果不同</td>
+<td>seed&#x2F;数据顺序&#x2F;算子非确定性</td>
+<td>六类状态（第 02 篇）逐项核对；<code>torch.use_deterministic_algorithms</code> 排查</td>
+</tr>
+</tbody></table>
+<p><strong>诊断顺序</strong>：先验数据门槛（<code>pii/approved/去重/审计</code>）→ 再验 <code>approved_d</code>&#x2F;<code>gain_d</code> 账本 → 再验端到端各段 loss 有限且分段可比 → 再验导出往返 <code>allclose</code> → 最后验 manifest 字段。数据门槛不成立时，端到端的任何指标都不能解释。</p>
+<h3 id="初学者停止检查"><a href="#初学者停止检查" class="headerlink" title="初学者停止检查"></a>初学者停止检查</h3><p>能列出数据回流的四条门槛并说出每条各自拦什么；能解释为什么审计要「整批拒绝」而不是「删掉交集」；<code>approved_d</code> 与 <code>gain_d</code> 为什么要成对汇报；端到端六类状态（data&#x2F;model&#x2F;training&#x2F;eval&#x2F;export&#x2F;reload）里每一项对应什么断言；能说出「导出后不回比 logits」会漏掉哪类问题。</p>
+<h2 id="验收与下一篇"><a href="#验收与下一篇" class="headerlink" title="验收与下一篇"></a>验收与下一篇</h2><p>本篇可执行脚本：pytorch-training-code&#x2F;c09_data_feedback_end_to_end.py</p>
+<p><strong>完成标准</strong>：<code>train_candidates</code> 恰为 <code>[&quot;f1&quot;]</code>；审计在交集非空时抛 <code>ValueError</code>、无交集返回有序列表；<code>approved_d</code>&#x2F;<code>gain_d</code> 成对算出；端到端 8 步（5 预训练 + 3 SFT）的 loss 均有限；mask 有效位置 <code>== 2</code>；导出&#x2F;重载 logits <code>allclose(1e-7)</code> 且 <code>max error == 0.0</code>；manifest 的 <code>step</code>&#x2F;<code>data_sha</code>&#x2F;<code>model_shape</code> 逐字段断言；漏 <code>export_schema</code> 被检出。</p>
+<p>这是「PyTorch 模型训练系列」的最后一篇。回到 <a href="/2026/12/13/README/">系列 README</a> 看十篇的索引与每篇的可运行脚本。</p>
+<p><a href="/2026/12/13/08-evaluation-observability-export/">上一篇：评测、可观测性与导出</a></p>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="reward-container">
+  <div>Buy Me a Coffee</div>
+  <button>
+    赞赏
+  </button>
+  <div class="post-reward">
+      <div>
+        <img src="/images/wechatpayme.png" alt="周淑科 微信">
+        <span>微信</span>
+      </div>
+      <div>
+        <img src="/images/alipayme.jpg" alt="周淑科 支付宝">
+        <span>支付宝</span>
+      </div>
+
+  </div>
+</div>
+
+          
+
+<div class="post-copyright">
+<ul>
+  <li class="post-copyright-author">
+      <strong>本文作者： </strong>周淑科
+  </li>
+  <li class="post-copyright-link">
+      <strong>本文链接：</strong>
+      <a href="https://zhoushuke.github.io/2026/12/13/09-data-feedback-end-to-end/" title="PyTorch 训练系统 09 — 数据回流与端到端项目：从反馈到可复现发布">https://zhoushuke.github.io/2026/12/13/09-data-feedback-end-to-end/</a>
+  </li>
+  <li class="post-copyright-license">
+      <strong>版权声明： </strong>本站所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="noopener" target="_blank"><i class="fab fa-fw fa-creative-commons"></i>BY-NC-SA</a> 许可协议。转载请保留原文作者及链接！
+  </li>
+</ul>
+</div>
+
+          <div class="post-tags">
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/2026/12/13/08-evaluation-observability-export/" rel="prev" title="PyTorch 训练系统 08 — 评测、可观测性与导出：分域指标、告警状态机与清单校验">
+                  <i class="fa fa-angle-left"></i> PyTorch 训练系统 08 — 评测、可观测性与导出：分域指标、告警状态机与清单校验
+                </a>
+            </div>
+            <div class="post-nav-item">
+                <a href="/2026/12/24/AI-Infra-ACS-IOMMU-Part2-Practice/" rel="next" title="ACS / IOMMU 排查手册：从 lspci 到 nccl-tests 的定位与修复">
+                  ACS / IOMMU 排查手册：从 lspci 到 nccl-tests 的定位与修复 <i class="fa fa-angle-right"></i>
+                </a>
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">周淑科</span>
+  </div>
+<div class="wordcount">
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-chart-line"></i>
+    </span>
+      <span>站点总字数：</span>
+    <span title="站点总字数">1.2m</span>
+  </span>
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-coffee"></i>
+    </span>
+      <span>站点阅读时长 &asymp;</span>
+    <span title="站点阅读时长">17:39</span>
+  </span>
+</div>
+<div class="busuanzi-count">
+    <span class="post-meta-item" id="busuanzi_container_site_uv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-user"></i>
+      </span>
+      <span class="site-uv" title="总访客量">
+        <span id="busuanzi_value_site_uv"></span>
+      </span>
+    </span>
+    <span class="post-meta-item" id="busuanzi_container_site_pv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-eye"></i>
+      </span>
+      <span class="site-pv" title="总访问量">
+        <span id="busuanzi_value_site_pv"></span>
+      </span>
+    </span>
+</div>
+  <div class="powered-by">Powered by <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a>
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="back-to-top" role="button" aria-label="返回顶部">
+    <i class="fa fa-arrow-up fa-lg"></i>
+    <span>0%</span>
+  </div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/motion.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/hexo-generator-searchdb/1.4.1/search.js" integrity="sha256-1kfA5uHPf65M5cphT2dvymhkuyHPQp5A53EGZOnOLmc=" crossorigin="anonymous"></script>
+<script src="/js/third-party/search/local-search.js"></script>
+
+
+
+
+
+
+
+  
+  <script async src="https://cn.vercount.one/js"></script>
+
+
+
+
+
+</body>
+</html>

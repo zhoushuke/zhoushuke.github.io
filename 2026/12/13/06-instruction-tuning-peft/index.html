@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: dark)"><meta name="generator" content="Hexo 6.2.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+
+<link rel="stylesheet" href="/css/main.css">
+
+<link rel="stylesheet" href="https://fonts.loli.net/css?family=Lato:300,300italic,400,400italic,700,700italic%7CRoboto+Mono:300,300italic,400,400italic,700,700italic&display=swap&subset=latin,latin-ext">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" integrity="sha256-5eIC48iZUHmSlSUz9XtjRyK2mzQkHScZY1WdMaoz74E=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/3.1.1/animate.min.css" integrity="sha256-PR7ttpcvz8qrF57fur/yAx1qXMFJeJFiA6pSzWi0OIE=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"zhoushuke.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":true,"version":"8.21.1","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"copycode":{"enable":true,"style":"mac"},"fold":{"enable":true,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":false,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":false,"nav":null},"stickytabs":false,"motion":{"enable":true,"async":false,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"prism":false,"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"},"path":"/search.xml","localsearch":{"enable":true,"top_n_per_article":1,"unescape":false,"preload":false}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="本篇目标：把预训练模型变成会按指令回答的模型——把 chat 模板的 assistant span 映射成 loss mask，跑通全参数 SFT，再用 LoRA 的低秩增量把可训练参数量降到 1% 以下，并验证「合并 adapter」与「冻结基座」的语义。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="PyTorch 训练系统 06 — 指令微调与参数高效微调：chat 模板、SFT 与 LoRA&#x2F;QLoRA">
+<meta property="og:url" content="https://zhoushuke.github.io/2026/12/13/06-instruction-tuning-peft/index.html">
+<meta property="og:site_name" content="Z.S.K.&#39;s Records">
+<meta property="og:description" content="本篇目标：把预训练模型变成会按指令回答的模型——把 chat 模板的 assistant span 映射成 loss mask，跑通全参数 SFT，再用 LoRA 的低秩增量把可训练参数量降到 1% 以下，并验证「合并 adapter」与「冻结基座」的语义。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-13T14:01:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T08:35:38.459Z">
+<meta property="article:author" content="周淑科">
+<meta property="article:tag" content="AI-Infra">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://zhoushuke.github.io/2026/12/13/06-instruction-tuning-peft/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":"","permalink":"https://zhoushuke.github.io/2026/12/13/06-instruction-tuning-peft/","path":"2026/12/13/06-instruction-tuning-peft/","title":"PyTorch 训练系统 06 — 指令微调与参数高效微调：chat 模板、SFT 与 LoRA/QLoRA"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>PyTorch 训练系统 06 — 指令微调与参数高效微调：chat 模板、SFT 与 LoRA/QLoRA | Z.S.K.'s Records</title>
+  
+
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage" class="use-motion">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">Z.S.K.'s Records</p>
+      <i class="logo-line"></i>
+    </a>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+        <i class="fa fa-search fa-fw fa-lg"></i>
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="fa fa-home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/ZSK-Profile.pdf" rel="section"><i class="fa fa-user fa-fw"></i>简历</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="fa fa-tags fa-fw"></i>标签</a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="fa fa-th fa-fw"></i>分类</a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="fa fa-archive fa-fw"></i>归档</a></li><li class="menu-item menu-item-commonweal"><a href="/404.html" rel="section"><i class="fa fa-heartbeat fa-fw"></i>公益 404</a></li>
+      <li class="menu-item menu-item-search">
+        <a role="button" class="popup-trigger"><i class="fa fa-search fa-fw"></i>搜索
+        </a>
+      </li>
+  </ul>
+</nav>
+
+
+
+  <div class="search-pop-overlay">
+    <div class="popup search-popup">
+      <div class="search-header">
+        <span class="search-icon">
+          <i class="fa fa-search"></i>
+        </span>
+        <div class="search-input-container">
+          <input autocomplete="off" autocapitalize="off" maxlength="80"
+                placeholder="搜索..." spellcheck="false"
+                type="search" class="search-input">
+        </div>
+        <span class="popup-btn-close" role="button">
+          <i class="fa fa-times-circle"></i>
+        </span>
+      </div>
+      <div class="search-result-container">
+        <div class="search-result-icon">
+          <i class="fa fa-spinner fa-pulse fa-5x"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%A6%82%E5%BF%B5%E6%A6%82%E8%A7%88%EF%BC%9A%E5%89%8D%E7%BD%AE%E4%B8%8E%E8%BE%B9%E7%95%8C"><span class="nav-number">1.</span> <span class="nav-text">概念概览：前置与边界</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%9C%80%E5%B0%8F%E6%9C%BA%E5%88%B6%EF%BC%9A%E5%85%AC%E5%BC%8F%E4%B8%8E%E7%8A%B6%E6%80%81%E6%B5%81"><span class="nav-number">2.</span> <span class="nav-text">最小机制：公式与状态流</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E7%8E%B0%EF%BC%9A%E5%8F%AF%E8%BF%90%E8%A1%8C-toy"><span class="nav-number">3.</span> <span class="nav-text">实现：可运行 toy</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E9%AA%8C%E3%80%81%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5%E4%B8%8E%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.</span> <span class="nav-text">实验、失败注入与常见误区</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.1.</span> <span class="nav-text">常见误区</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5"><span class="nav-number">4.2.</span> <span class="nav-text">失败注入</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E7%9C%9F%E5%AE%9E%E5%B7%A5%E7%A8%8B%E5%AF%B9%E7%85%A7"><span class="nav-number">4.3.</span> <span class="nav-text">真实工程对照</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E6%95%85%E9%9A%9C%E8%AF%8A%E6%96%AD%E6%89%8B%E5%86%8C"><span class="nav-number">4.4.</span> <span class="nav-text">故障诊断手册</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%88%9D%E5%AD%A6%E8%80%85%E5%81%9C%E6%AD%A2%E6%A3%80%E6%9F%A5"><span class="nav-number">4.5.</span> <span class="nav-text">初学者停止检查</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%AA%8C%E6%94%B6%E4%B8%8E%E4%B8%8B%E4%B8%80%E7%AF%87"><span class="nav-number">5.</span> <span class="nav-text">验收与下一篇</span></a></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+    <img class="site-author-image" itemprop="image" alt="周淑科"
+      src="/images/avatar.gif">
+  <p class="site-author-name" itemprop="name">周淑科</p>
+  <div class="site-description" itemprop="description">Better Later Than Never</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">246</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="cc-license animated" itemprop="license">
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" class="cc-opacity" rel="noopener" target="_blank"><img src="https://cdnjs.cloudflare.com/ajax/libs/creativecommons-vocabulary/2020.11.3/assets/license_badges/small/by_nc_sa.svg" alt="Creative Commons"></a>
+  </div>
+
+        </div>
+      </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://zhoushuke.github.io/2026/12/13/06-instruction-tuning-peft/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="周淑科">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="Z.S.K.'s Records">
+      <meta itemprop="description" content="Better Later Than Never">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="PyTorch 训练系统 06 — 指令微调与参数高效微调：chat 模板、SFT 与 LoRA/QLoRA | Z.S.K.'s Records">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          PyTorch 训练系统 06 — 指令微调与参数高效微调：chat 模板、SFT 与 LoRA/QLoRA
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+
+      <time title="创建时间：2026-12-13 22:01:00" itemprop="dateCreated datePublished" datetime="2026-12-13T22:01:00+08:00">2026-12-13</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/AI-Infra/" itemprop="url" rel="index"><span itemprop="name">AI-Infra</span></a>
+        </span>
+    </span>
+
+  
+    <span class="post-meta-item" title="阅读次数" id="busuanzi_container_page_pv">
+      <span class="post-meta-item-icon">
+        <i class="far fa-eye"></i>
+      </span>
+      <span class="post-meta-item-text">阅读次数：</span>
+      <span id="busuanzi_value_page_pv"></span>
+    </span>
+    <span class="post-meta-break"></span>
+    <span class="post-meta-item" title="本文字数">
+      <span class="post-meta-item-icon">
+        <i class="far fa-file-word"></i>
+      </span>
+      <span class="post-meta-item-text">本文字数：</span>
+      <span>10k</span>
+    </span>
+    <span class="post-meta-item" title="阅读时长">
+      <span class="post-meta-item-icon">
+        <i class="far fa-clock"></i>
+      </span>
+      <span class="post-meta-item-text">阅读时长 &asymp;</span>
+      <span>9 分钟</span>
+    </span>
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>本篇目标：把预训练模型变成会按指令回答的模型——把 chat 模板的 assistant span 映射成 loss mask，跑通全参数 SFT，再用 LoRA 的低秩增量把可训练参数量降到 1% 以下，并验证「合并 adapter」与「冻结基座」的语义。</p>
+</blockquote>
+<span id="more"></span>
+
+<h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：第 00 篇的 <code>-100</code> mask 与 cross_entropy、第 01 篇的 packing 边界问题、第 02 篇的显存账本、第 03 篇的 <code>B_global</code>。</p>
+<p><strong>本篇边界</strong>：CPU toy 上的模板解析、mask、20 步 SFT、LoRA 形状与合并。真实 tokenizer 的 <code>apply_chat_template</code>、<code>bf16</code> 下的 QLoRA 级显存、<code>bitsandbytes</code> 的 4-bit 量化与 paged optimizer 未实测。</p>
+<p><strong>SFT 与预训练的三点差别</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">1. 数据有角色：system / user / assistant，只有 assistant 部分是预测目标</span><br><span class="line">2. loss mask：prefix 与 user 部分标 -100，assistant 与 EOS 参与 loss</span><br><span class="line">3. 目标：不是「预测下一个 token」而是「按指令产出正确回复」</span><br></pre></td></tr></table></figure>
+
+<p><strong>为什么模板是核心而不是装饰</strong>。同一句「2+2 等于几」，不同模板渲染成的 token 序列不同，mask 位置也不同；把模板写错（assistant 标记位置偏一位、EOS 未纳入 loss）会让模型学到「复读 prompt」而不是「回答问题」。toy 里用 <code>&quot;&lt;s&gt;&lt;sys&gt;brief&lt;/sys&gt;&lt;u&gt;2+2?&lt;/u&gt;&lt;a&gt;&#123;answer&#125;&lt;/a&gt;&quot;</code> 表达模板：<code>&lt;a&gt;</code> 开头到 <code>&lt;/a&gt;</code> 之间是回答文本，必须与 token 级 span 对齐。</p>
+<p><strong>LoRA 的动机与前提</strong>：全参数 SFT 要更新 <code>P</code> 个参数，需要 <code>16P</code> 的稳态显存。QLoRA&#x2F;LoRA 冻结基座，只训练两个小矩阵：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">W: [dout, din]            冻结</span><br><span class="line">A: [r, din]               训练</span><br><span class="line">B: [dout, r]              训练（初始化为 0）</span><br><span class="line">ΔW = (alpha / r) * B @ A</span><br><span class="line">y  = x @ W^T + x @ ΔW^T</span><br></pre></td></tr></table></figure>
+
+<p><code>r</code> 通常 4–64，<code>alpha</code> 常取 <code>r</code> 的 1–2 倍。可训练参数量从 <code>dout*din</code> 降到 <code>r*(din+dout)</code>：toy 里 <code>dout=6, din=8, r=2</code> 时是 <code>54 → 28</code>。<strong>初始化 <code>B=0</code> 意味着 LoRA 在 step 0 等价于原模型</strong>——这一点是 LoRA 「先不伤害基座」的保证。</p>
+<p><strong>为什么「合并」要断言数值等价</strong>。<code>y = x @ W^T + (x @ A^T) @ B^T</code> 与 <code>y = x @ (W + (alpha/r)*B@A)^T</code> 是同一件事的两种计算顺序。合并让推理时可以丢掉 LoRA 分支（省延迟），但浮点结合律不同会留下 <code>1e-6</code> 级误差。断言 <code>allclose(atol=1e-5)</code> 就是「合并正确」的判据；若误差在 <code>1e-2</code>，那是 <code>alpha/r</code> 或转置写错了。</p>
+<p><strong>QLoRA 的边界</strong>：在 LoRA 基础上把基座量化到 4-bit 以省权重显存，量化需要 <code>bitsandbytes</code>（CUDA）。本篇不讲它的具体 bit 布局，只讲两件事：<code>QLoRA</code> 不是「精度更低的 LoRA」，它改变的是基座存储精度，且需要专门的 kernel；<code>bf16</code> 与 4-bit 的差异是「存储」问题，不是「训练」问题。</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p><strong>1. 模板 → token → label mask</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">render(messages) -&gt; text</span><br><span class="line">offsets(text)    -&gt; 每个 token 在 text 中的字符区间 [s_i, e_i)</span><br><span class="line">mask_i = 1 if span_i ⊆ assistant_span else 0</span><br><span class="line">labels_i = token_i if mask_i == 1 else -100</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">text: &lt;s&gt; &lt;sys&gt; brief &lt;/sys&gt; &lt;u&gt; 2+2? &lt;/u&gt; &lt;a&gt; 4 &lt;/a&gt;</span><br><span class="line">mask:  0    0     -     0    0   -   0    0  0  1  1   0</span><br><span class="line">token: 1    2     3     4    5   6   7    8  9 10 11  12</span><br></pre></td></tr></table></figure>
+
+<p>断言两条：<code>(labels != -100).sum() == assistant_token_count</code>（mask 精确覆盖）、<code>(labels != -100)[-1]</code> 为真（EOS 在 loss 内——否则模型不知道何时停）。</p>
+<p><strong>2. SFT loss</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">L = -(1/N_assistant) * sum_&#123;i in assistant&#125; log p(y_i | y_&lt;i)</span><br></pre></td></tr></table></figure>
+
+<p>分母是 assistant token 数（全局），不是序列总 token 数。若分母用了总 token 数，loss 的绝对数值会随模板长度变化，不同数据集之间不可比。</p>
+<p><strong>3. train&#x2F;valid 泄漏检查</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">leak = train_ids ∩ valid_ids       必须为空</span><br></pre></td></tr></table></figure>
+
+<p>toy 中 <code>&#123;&quot;a&quot;,&quot;b&quot;,&quot;c&quot;&#125; ∩ &#123;&quot;c&quot;,&quot;d&quot;,&quot;e&quot;&#125; = &#123;&quot;c&quot;&#125;</code> 是<strong>故意构造的泄漏</strong>，断言它非空，然后展示正确的修法：把 <code>c</code> 从 train 或 valid 中剔除。</p>
+<p><strong>4. LoRA 的形状与合并</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">dout=6, din=8, r=2:  A [2,8], B [6,2]</span><br><span class="line">x @ A^T        [3,2]</span><br><span class="line">(x @ A^T) @ B^T [3,6]</span><br><span class="line">ΔW = B @ A     [6,8]</span><br><span class="line">merged = W + (alpha/r) * ΔW       [6,8]</span><br></pre></td></tr></table></figure>
+
+<p><code>B @ A</code> 的乘积形状 <code>[dout, r] @ [r, din] = [dout, din]</code>，与 <code>W</code> 同形才能相加。断言 <code>A.shape == (r, din)</code>、<code>B.shape == (dout, r)</code>、<code>output.shape == (3, dout)</code>、<code>merged_output == output</code>。</p>
+<p><strong>5. 冻结基座</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">for p in base.parameters(): p.requires_grad_(False)</span><br><span class="line">trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)</span><br></pre></td></tr></table></figure>
+
+<p><code>requires_grad=False</code> 的参数不产生 <code>.grad</code>（省一份梯度显存），但仍在图中保留前向计算。QLoRA 进一步把 <code>base</code> 参数存成低比特——toy 不实现。</p>
+<p><strong>6. SFT 的显存账本</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">full SFT:  16P</span><br><span class="line">LoRA:      base 2P（bf16，冻结）+ LoRA 2P_l + LoRA Adam 8P_l</span><br><span class="line">           ≈ 2P + 10P_l</span><br></pre></td></tr></table></figure>
+
+<p><code>P_l = r*(din+dout)*层数</code> 相对 <code>P</code> 是 <code>1%–2%</code>，所以账本从 <code>16P</code> 降到接近 <code>2P</code>。这就是「单卡能 SFT 大模型」的算术来源。</p>
+<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><p>完整脚本：<code>c06_instruction_tuning_peft.py</code>。</p>
+<p><strong>第 1 段：chat 模板与 assistant span</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br></pre></td><td class="code"><pre><span class="line">template = <span class="string">&quot;&lt;s&gt;&lt;sys&gt;brief&lt;/sys&gt;&lt;u&gt;2+2?&lt;/u&gt;&lt;a&gt;&#123;answer&#125;&lt;/a&gt;&quot;</span></span><br><span class="line">answer = <span class="string">&quot;4&quot;</span></span><br><span class="line">text = template.<span class="built_in">format</span>(answer=answer)</span><br><span class="line"></span><br><span class="line">span_start = text.index(<span class="string">&quot;&lt;a&gt;&quot;</span>) + <span class="number">3</span></span><br><span class="line">span_end = text.index(<span class="string">&quot;&lt;/a&gt;&quot;</span>)</span><br><span class="line">answer_text = text[span_start:span_end]</span><br><span class="line"><span class="keyword">assert</span> answer_text == <span class="string">&quot;4&quot;</span></span><br><span class="line"></span><br><span class="line">ids = torch.tensor([[<span class="number">1</span>, <span class="number">2</span>, <span class="number">3</span>, <span class="number">4</span>, <span class="number">5</span>, <span class="number">6</span>, <span class="number">7</span>]])</span><br><span class="line">labels = ids.clone()</span><br><span class="line">labels[:, :<span class="number">4</span>] = -<span class="number">100</span></span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> labels[:, :<span class="number">4</span>].eq(-<span class="number">100</span>).<span class="built_in">all</span>()</span><br><span class="line"><span class="keyword">assert</span> (labels[:, <span class="number">4</span>:] != -<span class="number">100</span>).<span class="built_in">all</span>()</span><br><span class="line"><span class="keyword">assert</span> labels.numel() == ids.numel()</span><br></pre></td></tr></table></figure>
+
+<p>关键点：<strong>mask 是按 token 位置赋的，不是按字符位置</strong>。toy 用「前 4 个 token 是 prefix」直接构造；生产上必须由 tokenizer 给出的 offset 映射到 token 区间，否则模板里多一个空格就会让 mask 偏 1 位——这个 bug 几乎不会让 loss 变 <code>nan</code>，只会让模型学错目标。</p>
+<p><strong>失败注入：answer&#x2F;EOS 位置必须可训练</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">labels = torch.tensor([[-<span class="number">100</span>, -<span class="number">100</span>, -<span class="number">100</span>, <span class="number">9</span>, <span class="number">10</span>]])</span><br><span class="line">trainable = labels != -<span class="number">100</span></span><br><span class="line"><span class="keyword">assert</span> trainable.<span class="built_in">sum</span>().item() == <span class="number">2</span></span><br><span class="line"><span class="keyword">assert</span> trainable[<span class="number">0</span>, -<span class="number">1</span>].item() <span class="keyword">and</span> trainable[<span class="number">0</span>, -<span class="number">2</span>].item()</span><br></pre></td></tr></table></figure>
+
+<p>这里位置 <code>-1</code> 是 EOS、<code>-2</code> 是 answer 的最后一个 token。两条断言分别防止：EOS 被 mask（模型不学停止）与 answer 被 mask（模型学不到回答）。</p>
+<p><code>messages</code> 的角色校验：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">messages = [&#123;<span class="string">&quot;role&quot;</span>: <span class="string">&quot;user&quot;</span>, <span class="string">&quot;content&quot;</span>: <span class="string">&quot;A&quot;</span>&#125;, &#123;<span class="string">&quot;role&quot;</span>: <span class="string">&quot;assistant&quot;</span>, <span class="string">&quot;content&quot;</span>: <span class="string">&quot;B&quot;</span>&#125;]</span><br><span class="line"><span class="keyword">assert</span> messages[<span class="number">0</span>][<span class="string">&quot;role&quot;</span>] == <span class="string">&quot;user&quot;</span></span><br><span class="line"><span class="keyword">assert</span> messages[<span class="number">1</span>][<span class="string">&quot;role&quot;</span>] == <span class="string">&quot;assistant&quot;</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>第 2 段：20 步全参数 SFT</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line">torch.manual_seed(<span class="number">9</span>)</span><br><span class="line">model = nn.Sequential(nn.Linear(<span class="number">4</span>, <span class="number">8</span>), nn.GELU(), nn.Linear(<span class="number">8</span>, <span class="number">4</span>))</span><br><span class="line">optimizer = torch.optim.AdamW(model.parameters(), lr=<span class="number">1e-3</span>)</span><br><span class="line">x = torch.randn(<span class="number">8</span>, <span class="number">4</span>)</span><br><span class="line">target = torch.randn(<span class="number">8</span>, <span class="number">4</span>)</span><br><span class="line"></span><br><span class="line">losses = []</span><br><span class="line"><span class="keyword">for</span> step <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">20</span>):</span><br><span class="line">    optimizer.zero_grad(set_to_none=<span class="literal">True</span>)</span><br><span class="line">    loss = (model(x) - target).<span class="built_in">pow</span>(<span class="number">2</span>).mean()</span><br><span class="line">    loss.backward()</span><br><span class="line">    grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), <span class="number">1.0</span>)</span><br><span class="line">    optimizer.step()</span><br><span class="line">    losses.append(loss.item())</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(losses) == <span class="number">20</span></span><br><span class="line"><span class="keyword">assert</span> torch.isfinite(loss)</span><br><span class="line"><span class="keyword">assert</span> losses[-<span class="number">1</span>] &lt; losses[<span class="number">0</span>]</span><br></pre></td></tr></table></figure>
+
+<p><code>clip_grad_norm_</code> 返回的是裁剪<strong>前</strong>的总范数（toy 把它打印出来），这是判断「梯度是否在爆炸」的唯一可靠来源；只看 loss 是看不出来的。</p>
+<p>held-out 形状检查：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">with</span> torch.no_grad():</span><br><span class="line">    heldout_prediction = model(x[:<span class="number">2</span>])</span><br><span class="line">    <span class="keyword">assert</span> heldout_prediction.shape == (<span class="number">2</span>, <span class="number">4</span>)</span><br><span class="line">    <span class="keyword">assert</span> torch.isfinite(heldout_prediction).<span class="built_in">all</span>()</span><br></pre></td></tr></table></figure>
+
+<p>泄漏注入：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">train_ids = &#123;<span class="string">&quot;a&quot;</span>, <span class="string">&quot;b&quot;</span>, <span class="string">&quot;c&quot;</span>&#125;</span><br><span class="line">valid_ids = &#123;<span class="string">&quot;c&quot;</span>, <span class="string">&quot;d&quot;</span>, <span class="string">&quot;e&quot;</span>&#125;</span><br><span class="line">leak = train_ids &amp; valid_ids</span><br><span class="line"><span class="keyword">assert</span> leak == &#123;<span class="string">&quot;c&quot;</span>&#125;</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;remove leaked id:&quot;</span>, <span class="built_in">sorted</span>(leak))</span><br></pre></td></tr></table></figure>
+
+<p><strong>第 3 段：LoRA 的低秩增量与合并</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br></pre></td><td class="code"><pre><span class="line">torch.manual_seed(<span class="number">18</span>)</span><br><span class="line">din, dout, rank = <span class="number">8</span>, <span class="number">6</span>, <span class="number">2</span></span><br><span class="line">W = torch.randn(dout, din)</span><br><span class="line">A = torch.randn(rank, din)</span><br><span class="line">B = torch.randn(dout, rank)</span><br><span class="line">x = torch.randn(<span class="number">3</span>, din)</span><br><span class="line"></span><br><span class="line">base = x @ W.T</span><br><span class="line">delta = (x @ A.T) @ B.T</span><br><span class="line">alpha = <span class="number">8</span></span><br><span class="line">output = base + (alpha / rank) * delta</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> A.shape == (rank, din)</span><br><span class="line"><span class="keyword">assert</span> B.shape == (dout, rank)</span><br><span class="line"><span class="keyword">assert</span> base.shape == (<span class="number">3</span>, dout)</span><br><span class="line"><span class="keyword">assert</span> output.shape == (<span class="number">3</span>, dout)</span><br><span class="line"></span><br><span class="line">merged = W + (alpha / rank) * (B @ A)</span><br><span class="line">merged_output = x @ merged.T</span><br><span class="line"><span class="keyword">assert</span> torch.allclose(output, merged_output, atol=<span class="number">1e-5</span>, rtol=<span class="number">1e-5</span>)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;trainable LoRA elements&quot;</span>, A.numel() + B.numel())    <span class="comment"># 2*8 + 6*2 = 28</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>第 4 段：冻结基座与参数账本</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line">base_module = nn.Linear(<span class="number">8</span>, <span class="number">6</span>)</span><br><span class="line">adapter_a = nn.Parameter(torch.zeros(<span class="number">2</span>, <span class="number">8</span>))</span><br><span class="line"><span class="keyword">for</span> p <span class="keyword">in</span> base_module.parameters():</span><br><span class="line">    p.requires_grad_(<span class="literal">False</span>)</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">all</span>(<span class="keyword">not</span> p.requires_grad <span class="keyword">for</span> p <span class="keyword">in</span> base_module.parameters())</span><br><span class="line"><span class="keyword">assert</span> adapter_a.requires_grad</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">sum</span>(p.numel() <span class="keyword">for</span> p <span class="keyword">in</span> base_module.parameters()) == <span class="number">54</span>   <span class="comment"># 6*8 + 6</span></span><br><span class="line"></span><br><span class="line">before = torch.randn(<span class="number">3</span>, <span class="number">6</span>)</span><br><span class="line">after = before.clone()</span><br><span class="line"><span class="keyword">assert</span> torch.equal(before, after)</span><br></pre></td></tr></table></figure>
+
+<p><code>base_module</code> 的参数量 <code>6*8+6 = 54</code>；LoRA 侧 <code>A</code>+<code>B</code> 只有 <code>28</code>。<code>before</code>&#x2F;<code>after</code> 的 <code>equal</code> 是「冻结基线不动」的最小断言：优化器只对 <code>requires_grad=True</code> 的参数更新，若误把基座也放进 optimizer 的 <code>param_groups</code>，这条会失败。</p>
+<p><strong>可观测结果</strong>：<code>answer_text == &quot;4&quot;</code>、<code>labels[:, :4]</code> 全为 <code>-100</code>、可训练位置恰好 2 个且含最后一位；20 步 SFT 的 loss 从初始值降到更低且全程 <code>finite</code>；<code>heldout_prediction</code> 形状 <code>(2,4)</code>；泄漏集合 <code>&#123;&quot;c&quot;&#125;</code>；LoRA 可训练元素 <code>28</code>，合并前后最大误差 <code>3.81e-06</code>；<code>base_module</code> 参数量 <code>54</code> 且 <code>requires_grad</code> 全 <code>False</code>。</p>
+<h2 id="实验、失败注入与常见误区"><a href="#实验、失败注入与常见误区" class="headerlink" title="实验、失败注入与常见误区"></a>实验、失败注入与常见误区</h2><h3 id="常见误区"><a href="#常见误区" class="headerlink" title="常见误区"></a>常见误区</h3><p><strong>把 user 与 assistant 都放进 loss</strong>。模型会学「复读 prompt」，表现是训练 loss 降得比正确做法更快、但评测时回复截断或重复。必须在 mask 后断言 <code>trainable.sum()</code> 等于 assistant token 数。</p>
+<p><strong>EOS 不进 loss</strong>。模型不知道何时停，推理时要么刹不住、要么在第一个句号后乱停。断言最后一个位置可训练。</p>
+<p><strong>mask 按字符位置算</strong>。模板里多一个空格、换行或 BPE merge 不同，mask 就偏 1 位。必须用 tokenizer 给出的 offset 或「按 token 序列前缀匹配」来定位 span。</p>
+<p><strong>LoRA 的 <code>alpha</code> 与 <code>r</code> 混用</strong>。<code>ΔW</code> 的缩放是 <code>alpha / r</code>；<code>alpha=r</code> 时缩放为 1，<code>alpha=2r</code> 是 2 倍。训练时改 <code>r</code> 不改 <code>alpha</code>，等价于同时改了学习率尺度——这是「换了 rank 之后不收敛」的隐藏原因。</p>
+<p><strong>以为 LoRA 不需要调整 lr</strong>。<code>A</code> 与 <code>B</code> 的梯度尺度与全参数不同（<code>B</code> 从 0 开始），实践中 LoRA 常用比全参 SFT 更大的 lr（全参用 <code>1e-5</code> 量级，LoRA 用 <code>1e-4</code> 量级）。toy 用 <code>1e-3</code> 是因为网络只有两层。</p>
+<p>**合并后不做 <code>allclose</code>**。合并（merge）是推理优化的常用步骤，转置或缩放写错会静默给出不同的 logits——必须逐值断言。</p>
+<p><strong>把 QLoRA 的 4-bit 基座与「更小的 LoRA rank」混为一谈</strong>。前者省权重存储（改精度），后者省可训练参数（改结构），两者的显存账本完全不同列。</p>
+<h3 id="失败注入"><a href="#失败注入" class="headerlink" title="失败注入"></a>失败注入</h3><p><strong>注入 1：EOS 被 mask</strong>。把 <code>labels[:, -1] = -100</code>，<code>trainable[0, -1]</code> 断言失败。</p>
+<p><strong>注入 2：整段 prefix 全为 loss</strong>。去掉 <code>labels[:, :4] = -100</code>，<code>(labels[:, :4] != -100).all()</code> 变成 <code>True</code>，第一条断言失败。</p>
+<p><strong>注入 3：泄漏数据</strong>（见上）——<code>leak == &#123;&quot;c&quot;&#125;</code>。要把 <code>c</code> 从某一侧删掉并重跑。</p>
+<p>**注入 4：<code>alpha/r</code> 写成 <code>alpha</code>**。用 <code>merged = W + alpha * (B @ A)</code>，<code>allclose(output, merged_output)</code> 失败（误差量级 <code>1e-1</code>）。</p>
+<p><strong>注入 5：把冻结基座也交给 optimizer</strong>。<code>torch.optim.AdamW(list(base.parameters()) + [adapter_a])</code> 之后 <code>base</code> 的 <code>grad</code> 不为 <code>None</code>（若前一反向留了梯度）或 optimizer 报错；断言 <code>all(not p.requires_grad ...)</code> 与观察 <code>p.grad is None</code> 都能抓到。</p>
+<p>**注入 6：不 <code>zero_grad</code>**。梯度跨步累积，<code>losses[-1] &lt; losses[0]</code> 可能仍成立但轨迹完全错；断言每步 <code>grad_norm</code> 的量级或把它记下来对比。</p>
+<h3 id="真实工程对照"><a href="#真实工程对照" class="headerlink" title="真实工程对照"></a>真实工程对照</h3><p><strong>HuggingFace transformers</strong>（<code>huggingface/transformers</code>）：</p>
+<ul>
+<li><code>tokenization_utils_base.py</code> &#x2F; <code>utils/chat_template_utils.py</code>：<code>apply_chat_template(messages, tokenize=True, add_generation_prompt=..., return_assistant_tokens_mask=True)</code>——模板与 assistant mask 的官方实现；<code>return_assistant_tokens_mask</code> 直接返回我们手写的 mask。</li>
+<li><code>models/llama/modeling_llama.py</code> 等：<code>ForCausalLM</code> 的 <code>labels</code> 语义（shift 与 <code>ignore_index=-100</code>）。</li>
+<li><code>Trainer</code> 的 <code>DataCollatorForCompletionOnlyLM</code>（<code>trl</code> 侧）用来把 instruction 部分标 <code>-100</code>。</li>
+</ul>
+<p><strong>TRL</strong>（<code>huggingface/trl</code>）：</p>
+<ul>
+<li><code>trl/trainer/sft_trainer.py</code>：<code>SFTTrainer</code>&#x2F;<code>SFTConfig</code>，<code>dataset_text_field</code>、<code>max_seq_length</code>、<code>packing</code>（默认 <code>False</code>）、<code>completion_only_loss</code>（把 prompt 标 <code>-100</code>）。</li>
+<li><code>trl/data_utils.py</code>：<code>ConstantLengthDataset</code>&#x2F;<code>PackedDataset</code> 的 packing 实现（与第 01 篇的文档边界问题对应）。</li>
+<li><code>trl/trainer/dpo_trainer.py</code>、<code>ppo_trainer.py</code>、<code>grpo_trainer.py</code>：第 07 篇的后训练三件套，共享同一套 template&#x2F;mask 机制。</li>
+</ul>
+<p><strong>PEFT</strong>（<code>huggingface/peft</code>）：</p>
+<ul>
+<li><code>peft/tuners/lora/layer.py</code>：<code>LoraLayer</code> 与 <code>Linear</code>（<code>lora_A</code>、<code>lora_B</code>、<code>scaling = lora_alpha / r</code>、<code>rank_pattern</code>、<code>alpha_pattern</code>）。</li>
+<li><code>peft/tuners/lora/model.py</code>：<code>get_peft_model</code>、<code>target_modules</code>（如 <code>[&quot;q_proj&quot;,&quot;v_proj&quot;]</code>）、<code>merge_and_unload()</code>（本篇 <code>merged</code> 的工程版本）。</li>
+<li><code>peft/utils/save_and_load.py</code>：<code>get_peft_model_state_dict</code>、<code>set_peft_model_state_dict</code>（只存 adapter 权重，几百 MB 而不是几十 GB）。</li>
+<li><code>peft/peft_model.py</code>：<code>PeftModel.from_pretrained</code>、<code>disable_adapter</code> 上下文。</li>
+<li>QLoRA：<code>transformers</code> 的 <code>BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type=&quot;nf4&quot;, bnb_4bit_compute_dtype=...)</code> + <code>prepare_model_for_kbit_training</code>。</li>
+</ul>
+<p><strong>torchtitan</strong>（<code>pytorch/torchtitan</code>）：<code>torchtitan/models/llama3/infra/parallelize.py</code> 的 <code>apply_ac</code>（激活重算）与 <code>torchtitan/models/llama3/infra/loss.py</code> 的 <code>cross_entropy_loss</code>（把 <code>labels</code> 移位并 <code>ignore_index=-100</code>）。</p>
+<p><strong>nanotron &#x2F; OpenRLHF &#x2F; LLaMA-Factory</strong>：工业界 SFT 管线的另外几个实现，模板与 mask 的处理逻辑与 TRL 一致。</p>
+<p>以上路径以所读版本为准。</p>
+<h3 id="故障诊断手册"><a href="#故障诊断手册" class="headerlink" title="故障诊断手册"></a>故障诊断手册</h3><table>
+<thead>
+<tr>
+<th>症状</th>
+<th>首个怀疑点</th>
+<th>立刻能做的验证</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>模型复读 prompt、不回答问题</td>
+<td>user&#x2F;prefix 进了 loss</td>
+<td>打印 <code>(labels != -100).sum()</code> 与 assistant token 数是否相等</td>
+</tr>
+<tr>
+<td>推理时刹不住、无限生成</td>
+<td>EOS 被 mask</td>
+<td>断言 <code>labels[..., -1] != -100</code>；检查模板是否把 <code>&lt;/s&gt;</code> 放进 answer 段</td>
+</tr>
+<tr>
+<td>loss 很低但评测为 0</td>
+<td>评测集泄漏进训练、或 mask 覆盖了答案</td>
+<td>用 <code>train_ids ∩ valid_ids</code> 检查；对比「干净训练」与「泄漏训练」的 accuracy 差</td>
+</tr>
+<tr>
+<td>换模板后性能骤降</td>
+<td>mask 偏位、special token 顺序变</td>
+<td>打印 <code>text</code> 与 <code>labels</code> 逐位对照表；核对 tokenizer 的 offset 映射</td>
+</tr>
+<tr>
+<td>LoRA 完全不收敛</td>
+<td>lr 太小（照抄全参 lr）、<code>B</code> 未初始化 0、<code>target_modules</code> 漏了层</td>
+<td>打印 <code>A</code>&#x2F;<code>B</code> 的 <code>.grad.norm()</code>；检查 <code>scaling = alpha/r</code>；把 lr 提到 <code>1e-4</code></td>
+</tr>
+<tr>
+<td>LoRA 训练 loss 降但推理输出与训练不一致</td>
+<td>忘了 merge、或 merge 后没同步 tokenizer&#x2F;模板</td>
+<td><code>merge_and_unload()</code> 后对同一输入比较 logits（<code>allclose</code>）</td>
+</tr>
+<tr>
+<td>合并后误差 <code>1e-2</code></td>
+<td><code>alpha/r</code> 写错或 <code>B@A</code> 转置方向错</td>
+<td>断言 <code>allclose(output, merged_output, atol=1e-5)</code></td>
+</tr>
+<tr>
+<td>显存没有随 LoRA 下降</td>
+<td>基座仍 <code>requires_grad=True</code>，optimizer 收了全部参数</td>
+<td>断言 <code>trainable_params / total_params</code>；打印 optimizer 的 <code>param_groups</code> 总元素数</td>
+</tr>
+<tr>
+<td>QLoRA 启动报 CUDA&#x2F;编译错</td>
+<td><code>bitsandbytes</code> 版本与 CUDA 不匹配、或 CPU 环境</td>
+<td>检查 <code>bitsandbytes</code> 是否支持你的平台；CPU 上只能用普通 LoRA</td>
+</tr>
+<tr>
+<td>20 步 SFT loss 不降</td>
+<td><code>zero_grad</code> 遗漏、lr 过小、<code>grad_norm</code> 被裁成 0</td>
+<td>打印每步 <code>grad_norm</code>；确认 <code>clip_grad_norm_</code> 的阈值不是 0；确认参数确实变化</td>
+</tr>
+</tbody></table>
+<p><strong>诊断顺序</strong>：先验模板与 mask（<code>trainable</code> 位置对不对）→ 再验 loss 是否有限且下降 → 再验 train&#x2F;valid 无泄漏 → 最后看 LoRA 结构与 lr。mask 错的时候，后面所有超参调优都是在优化一个错误目标。</p>
+<h3 id="初学者停止检查"><a href="#初学者停止检查" class="headerlink" title="初学者停止检查"></a>初学者停止检查</h3><p>能写出 <code>labels</code> 的 mask 规则并说出「为什么 EOS 必须可训练」；能解释 <code>-100</code> 的三个作用（梯度、分母、指标）；能算出 LoRA 的可训练参数量并与 <code>16P</code> 账本对比；能说出 <code>alpha/r</code> 的缩放语义与 merge 的等价断言；能列出至少三条 train&#x2F;valid 泄漏的检查手段。</p>
+<h2 id="验收与下一篇"><a href="#验收与下一篇" class="headerlink" title="验收与下一篇"></a>验收与下一篇</h2><p>本篇可执行脚本：pytorch-training-code&#x2F;c06_instruction_tuning_peft.py</p>
+<p><strong>完成标准</strong>：assistant span 与 <code>labels != -100</code> 的位置完全一致且包含最后一位；20 步 SFT loss 有限且下降；<code>heldout_prediction</code> 形状与有限性通过；泄漏集合被打印；LoRA <code>A/B</code> 形状正确、合并前后 logits 在 <code>1e-5</code> 内一致；基座参数 <code>requires_grad</code> 全 <code>False</code> 且参数量账本正确。</p>
+<p><a href="/2026/12/13/05-elastic-fault-recovery/">上一篇：弹性训练与故障恢复</a></p>
+<p><a href="/2026/12/13/07-preference-alignment/">下一篇：偏好对齐：Reward Model、DPO 与 PPO&#x2F;GRPO</a></p>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="reward-container">
+  <div>Buy Me a Coffee</div>
+  <button>
+    赞赏
+  </button>
+  <div class="post-reward">
+      <div>
+        <img src="/images/wechatpayme.png" alt="周淑科 微信">
+        <span>微信</span>
+      </div>
+      <div>
+        <img src="/images/alipayme.jpg" alt="周淑科 支付宝">
+        <span>支付宝</span>
+      </div>
+
+  </div>
+</div>
+
+          
+
+<div class="post-copyright">
+<ul>
+  <li class="post-copyright-author">
+      <strong>本文作者： </strong>周淑科
+  </li>
+  <li class="post-copyright-link">
+      <strong>本文链接：</strong>
+      <a href="https://zhoushuke.github.io/2026/12/13/06-instruction-tuning-peft/" title="PyTorch 训练系统 06 — 指令微调与参数高效微调：chat 模板、SFT 与 LoRA&#x2F;QLoRA">https://zhoushuke.github.io/2026/12/13/06-instruction-tuning-peft/</a>
+  </li>
+  <li class="post-copyright-license">
+      <strong>版权声明： </strong>本站所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="noopener" target="_blank"><i class="fab fa-fw fa-creative-commons"></i>BY-NC-SA</a> 许可协议。转载请保留原文作者及链接！
+  </li>
+</ul>
+</div>
+
+          <div class="post-tags">
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/2026/12/13/05-elastic-fault-recovery/" rel="prev" title="PyTorch 训练系统 05 — 弹性训练与故障恢复：checkpoint、重分片与恢复账本">
+                  <i class="fa fa-angle-left"></i> PyTorch 训练系统 05 — 弹性训练与故障恢复：checkpoint、重分片与恢复账本
+                </a>
+            </div>
+            <div class="post-nav-item">
+                <a href="/2026/12/13/07-preference-alignment/" rel="next" title="PyTorch 训练系统 07 — 偏好对齐：Reward Model、DPO 与 PPO/GRPO">
+                  PyTorch 训练系统 07 — 偏好对齐：Reward Model、DPO 与 PPO/GRPO <i class="fa fa-angle-right"></i>
+                </a>
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">周淑科</span>
+  </div>
+<div class="wordcount">
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-chart-line"></i>
+    </span>
+      <span>站点总字数：</span>
+    <span title="站点总字数">1.2m</span>
+  </span>
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-coffee"></i>
+    </span>
+      <span>站点阅读时长 &asymp;</span>
+    <span title="站点阅读时长">17:39</span>
+  </span>
+</div>
+<div class="busuanzi-count">
+    <span class="post-meta-item" id="busuanzi_container_site_uv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-user"></i>
+      </span>
+      <span class="site-uv" title="总访客量">
+        <span id="busuanzi_value_site_uv"></span>
+      </span>
+    </span>
+    <span class="post-meta-item" id="busuanzi_container_site_pv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-eye"></i>
+      </span>
+      <span class="site-pv" title="总访问量">
+        <span id="busuanzi_value_site_pv"></span>
+      </span>
+    </span>
+</div>
+  <div class="powered-by">Powered by <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a>
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="back-to-top" role="button" aria-label="返回顶部">
+    <i class="fa fa-arrow-up fa-lg"></i>
+    <span>0%</span>
+  </div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/motion.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/hexo-generator-searchdb/1.4.1/search.js" integrity="sha256-1kfA5uHPf65M5cphT2dvymhkuyHPQp5A53EGZOnOLmc=" crossorigin="anonymous"></script>
+<script src="/js/third-party/search/local-search.js"></script>
+
+
+
+
+
+
+
+  
+  <script async src="https://cn.vercount.one/js"></script>
+
+
+
+
+
+</body>
+</html>

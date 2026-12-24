@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: dark)"><meta name="generator" content="Hexo 6.2.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+
+<link rel="stylesheet" href="/css/main.css">
+
+<link rel="stylesheet" href="https://fonts.loli.net/css?family=Lato:300,300italic,400,400italic,700,700italic%7CRoboto+Mono:300,300italic,400,400italic,700,700italic&display=swap&subset=latin,latin-ext">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" integrity="sha256-5eIC48iZUHmSlSUz9XtjRyK2mzQkHScZY1WdMaoz74E=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/3.1.1/animate.min.css" integrity="sha256-PR7ttpcvz8qrF57fur/yAx1qXMFJeJFiA6pSzWi0OIE=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"zhoushuke.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":true,"version":"8.21.1","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"copycode":{"enable":true,"style":"mac"},"fold":{"enable":true,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":false,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":false,"nav":null},"stickytabs":false,"motion":{"enable":true,"async":false,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"prism":false,"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"},"path":"/search.xml","localsearch":{"enable":true,"top_n_per_article":1,"unescape":false,"preload":false}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="本篇目标：把「训练跑完了」变成「我们能证明它变好了」——分域 accuracy 与污染检测、loss&#x2F;梯度告警状态机、慢 rank 的 p95、step 的 tokens&#x2F;s 与 MFU 账本，以及带清单校验的导出与往返数值一致。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="PyTorch 训练系统 08 — 评测、可观测性与导出：分域指标、告警状态机与清单校验">
+<meta property="og:url" content="https://zhoushuke.github.io/2026/12/13/08-evaluation-observability-export/index.html">
+<meta property="og:site_name" content="Z.S.K.&#39;s Records">
+<meta property="og:description" content="本篇目标：把「训练跑完了」变成「我们能证明它变好了」——分域 accuracy 与污染检测、loss&#x2F;梯度告警状态机、慢 rank 的 p95、step 的 tokens&#x2F;s 与 MFU 账本，以及带清单校验的导出与往返数值一致。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-13T14:03:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T08:35:38.461Z">
+<meta property="article:author" content="周淑科">
+<meta property="article:tag" content="AI-Infra">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://zhoushuke.github.io/2026/12/13/08-evaluation-observability-export/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":"","permalink":"https://zhoushuke.github.io/2026/12/13/08-evaluation-observability-export/","path":"2026/12/13/08-evaluation-observability-export/","title":"PyTorch 训练系统 08 — 评测、可观测性与导出：分域指标、告警状态机与清单校验"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>PyTorch 训练系统 08 — 评测、可观测性与导出：分域指标、告警状态机与清单校验 | Z.S.K.'s Records</title>
+  
+
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage" class="use-motion">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">Z.S.K.'s Records</p>
+      <i class="logo-line"></i>
+    </a>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+        <i class="fa fa-search fa-fw fa-lg"></i>
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="fa fa-home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/ZSK-Profile.pdf" rel="section"><i class="fa fa-user fa-fw"></i>简历</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="fa fa-tags fa-fw"></i>标签</a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="fa fa-th fa-fw"></i>分类</a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="fa fa-archive fa-fw"></i>归档</a></li><li class="menu-item menu-item-commonweal"><a href="/404.html" rel="section"><i class="fa fa-heartbeat fa-fw"></i>公益 404</a></li>
+      <li class="menu-item menu-item-search">
+        <a role="button" class="popup-trigger"><i class="fa fa-search fa-fw"></i>搜索
+        </a>
+      </li>
+  </ul>
+</nav>
+
+
+
+  <div class="search-pop-overlay">
+    <div class="popup search-popup">
+      <div class="search-header">
+        <span class="search-icon">
+          <i class="fa fa-search"></i>
+        </span>
+        <div class="search-input-container">
+          <input autocomplete="off" autocapitalize="off" maxlength="80"
+                placeholder="搜索..." spellcheck="false"
+                type="search" class="search-input">
+        </div>
+        <span class="popup-btn-close" role="button">
+          <i class="fa fa-times-circle"></i>
+        </span>
+      </div>
+      <div class="search-result-container">
+        <div class="search-result-icon">
+          <i class="fa fa-spinner fa-pulse fa-5x"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%A6%82%E5%BF%B5%E6%A6%82%E8%A7%88%EF%BC%9A%E5%89%8D%E7%BD%AE%E4%B8%8E%E8%BE%B9%E7%95%8C"><span class="nav-number">1.</span> <span class="nav-text">概念概览：前置与边界</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%9C%80%E5%B0%8F%E6%9C%BA%E5%88%B6%EF%BC%9A%E5%85%AC%E5%BC%8F%E4%B8%8E%E7%8A%B6%E6%80%81%E6%B5%81"><span class="nav-number">2.</span> <span class="nav-text">最小机制：公式与状态流</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E7%8E%B0%EF%BC%9A%E5%8F%AF%E8%BF%90%E8%A1%8C-toy"><span class="nav-number">3.</span> <span class="nav-text">实现：可运行 toy</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E9%AA%8C%E3%80%81%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5%E4%B8%8E%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.</span> <span class="nav-text">实验、失败注入与常见误区</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.1.</span> <span class="nav-text">常见误区</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5"><span class="nav-number">4.2.</span> <span class="nav-text">失败注入</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E7%9C%9F%E5%AE%9E%E5%B7%A5%E7%A8%8B%E5%AF%B9%E7%85%A7"><span class="nav-number">4.3.</span> <span class="nav-text">真实工程对照</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E6%95%85%E9%9A%9C%E8%AF%8A%E6%96%AD%E6%89%8B%E5%86%8C"><span class="nav-number">4.4.</span> <span class="nav-text">故障诊断手册</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%88%9D%E5%AD%A6%E8%80%85%E5%81%9C%E6%AD%A2%E6%A3%80%E6%9F%A5"><span class="nav-number">4.5.</span> <span class="nav-text">初学者停止检查</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%AA%8C%E6%94%B6%E4%B8%8E%E4%B8%8B%E4%B8%80%E7%AF%87"><span class="nav-number">5.</span> <span class="nav-text">验收与下一篇</span></a></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+    <img class="site-author-image" itemprop="image" alt="周淑科"
+      src="/images/avatar.gif">
+  <p class="site-author-name" itemprop="name">周淑科</p>
+  <div class="site-description" itemprop="description">Better Later Than Never</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">246</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="cc-license animated" itemprop="license">
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" class="cc-opacity" rel="noopener" target="_blank"><img src="https://cdnjs.cloudflare.com/ajax/libs/creativecommons-vocabulary/2020.11.3/assets/license_badges/small/by_nc_sa.svg" alt="Creative Commons"></a>
+  </div>
+
+        </div>
+      </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://zhoushuke.github.io/2026/12/13/08-evaluation-observability-export/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="周淑科">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="Z.S.K.'s Records">
+      <meta itemprop="description" content="Better Later Than Never">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="PyTorch 训练系统 08 — 评测、可观测性与导出：分域指标、告警状态机与清单校验 | Z.S.K.'s Records">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          PyTorch 训练系统 08 — 评测、可观测性与导出：分域指标、告警状态机与清单校验
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+
+      <time title="创建时间：2026-12-13 22:03:00" itemprop="dateCreated datePublished" datetime="2026-12-13T22:03:00+08:00">2026-12-13</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/AI-Infra/" itemprop="url" rel="index"><span itemprop="name">AI-Infra</span></a>
+        </span>
+    </span>
+
+  
+    <span class="post-meta-item" title="阅读次数" id="busuanzi_container_page_pv">
+      <span class="post-meta-item-icon">
+        <i class="far fa-eye"></i>
+      </span>
+      <span class="post-meta-item-text">阅读次数：</span>
+      <span id="busuanzi_value_page_pv"></span>
+    </span>
+    <span class="post-meta-break"></span>
+    <span class="post-meta-item" title="本文字数">
+      <span class="post-meta-item-icon">
+        <i class="far fa-file-word"></i>
+      </span>
+      <span class="post-meta-item-text">本文字数：</span>
+      <span>12k</span>
+    </span>
+    <span class="post-meta-item" title="阅读时长">
+      <span class="post-meta-item-icon">
+        <i class="far fa-clock"></i>
+      </span>
+      <span class="post-meta-item-text">阅读时长 &asymp;</span>
+      <span>11 分钟</span>
+    </span>
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>本篇目标：把「训练跑完了」变成「我们能证明它变好了」——分域 accuracy 与污染检测、loss&#x2F;梯度告警状态机、慢 rank 的 p95、step 的 tokens&#x2F;s 与 MFU 账本，以及带清单校验的导出与往返数值一致。</p>
+</blockquote>
+<span id="more"></span>
+
+<h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：第 06 篇的 SFT 与泄漏检查、第 07 篇的 reward&#x2F;advantage 指标、第 02 篇的显存与数值断言、第 05 篇的恢复账本。</p>
+<p><strong>本篇边界</strong>：CPU 上的指标计算、告警状态机、<code>state_dict</code> 往返与清单校验。真实评测的 LLM-as-judge、pass@k、采样温度敏感性、延迟&#x2F;吞吐基准（<code>vLLM</code>、<code>lm_eval</code>）未实测，文中标注。</p>
+<p><strong>评测的三条纪律</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">1. 分域：总 accuracy 会掩盖「math 0.5 / code 1.0」这种结构性差异</span><br><span class="line">2. 隔离：holdout 必须与 train 无交集，且污染检测要能检测出「题面/答案出现过」</span><br><span class="line">3. 可比：两次评测的模板、解码参数、prompt 版本、few-shot 数必须一致并记录</span><br></pre></td></tr></table></figure>
+
+<p><strong>为什么总 accuracy 不够</strong>。<code>math 2/2</code> + <code>code 1/1</code> 的总 accuracy 是 <code>3/3 = 1.0</code>，但换成 <code>math 1/3</code> + <code>code 3/3</code> 总分也是 <code>4/6 = 0.667</code> —— 同一个总数可以由完全不同的能力剖面构成。toy 的分域结构 <code>&#123;&quot;math&quot;: [True, False], &quot;code&quot;: [True]&#125;</code> 给出 <code>math=0.5, code=1.0</code>，<code>overall = 2/3 ≈ 0.6667</code>。</p>
+<p><strong>污染检测的两层</strong>：题级（同一道题的 id 在 train 里出现）与文本级（训练语料包含题面的近似片段）。toy 只做文本级集合交集：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">train ∩ holdout  -&gt;  非空即污染</span><br></pre></td></tr></table></figure>
+
+<p>然后构造「干净预测」与「泄漏预测」两条折线：<code>clean_acc = 2/3</code>、<code>leaked_acc = 1.0</code>，差 <code>&gt;= 0.3</code>。这个差值不是「污染的证据」，而是「污染的规模」——真实检测要靠数据侧的 hash&#x2F;子串&#x2F;模糊匹配，不能靠看指标。</p>
+<p><strong>告警不能靠人看曲线</strong>。需要一个状态机：连续 <code>k</code> 个窗口超阈值才开火（避免单点抖动），开火后不重复通知（<code>notified</code> 只增一次），恢复需要连续低于阈值（滞回带）。toy 用 <code>threshold=2.0</code>、<code>[2.1, 2.2, 2.5, 1.8, 2.6]</code> 与「连续 3 次才开火」验证：第 3 个值开火一次，第 4 个值清零计数，第 5 个值重新计 1 次，不重复通知。</p>
+<p><strong>慢 rank 用 p95 而不是 mean</strong>。<code>[1.0, 1.1, 1.0, 2.5]</code> 的 <code>mean = 1.4</code>，<code>p95 = 2.5</code>。均值会告诉你「平均还行」，p95 才告诉你「每 20 步就有一步慢 2.5 倍」。</p>
+<p><strong>MFU 与 tokens&#x2F;s</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">tokens/s = valid_tokens / window_seconds</span><br><span class="line">MFU ≈ (tokens/s * 6 * P) / peak_flops</span><br></pre></td></tr></table></figure>
+
+<p><code>6</code> 是「前向 2 + 反向 4」的常用近似（每参数每 token 的 FLOPs）。toy 用 <code>2048</code> tokens、<code>1.6s</code> 得 <code>1280 tokens/s</code>，代入 <code>P=7e9</code> 与 <code>1e15</code> 得到 <code>0.054</code>（约 5.4%）——<strong>这个数字没有意义</strong>，它是一个「公式会不会算」的演示；真实 MFU 需要你的硬件峰值与实测 tokens&#x2F;s。</p>
+<p><strong>导出的四种失真</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">1. 权重：dtype 变化（fp32 -&gt; bf16）</span><br><span class="line">2. 词表：tokenizer 版本不同，id 含义变了</span><br><span class="line">3. 模板：chat 模板版本不同，prompt 变了</span><br><span class="line">4. 格式：导出清单字段缺失，加载方无法复现</span><br></pre></td></tr></table></figure>
+
+<p>所以「导出的验收」不是「文件存在」，而是：往返逐值相等（<code>max diff == 0</code>）、logits 误差在阈值内、清单字段齐全且被校验、vocab 不匹配必须拒绝。</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p><strong>1. 分域 accuracy</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">acc_d = (# correct in domain d) / (# questions in domain d)</span><br><span class="line">overall = (sum over d of correct_d) / (total questions)</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">questions = [math m1 正确, math m2 错误, code c1 正确]</span><br><span class="line">acc_math = 1/2 = 0.5</span><br><span class="line">acc_code = 1/1 = 1.0</span><br><span class="line">overall  = 2/3 ≈ 0.6667</span><br></pre></td></tr></table></figure>
+
+<p>注意 <code>overall != mean(acc_d)</code>（<code>mean = 0.75</code>）：总 accuracy 按题数加权，不是按域数平均。<strong>报数时必须说清用的是哪一种</strong>，否则「3 个域平均 0.75」与「总题数 0.667」会在汇报里混用。</p>
+<p><strong>2. 污染规模</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">clean_acc  = 2/3</span><br><span class="line">leaked_acc = 3/3 = 1.0</span><br><span class="line">delta      = 1/3 ≈ 0.333  &gt;= 0.3</span><br></pre></td></tr></table></figure>
+
+<p><strong>3. 告警状态机</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">state ∈ &#123;closed, open&#125;</span><br><span class="line">连续超阈值计数 c：breach -&gt; c+1；not -&gt; c=0</span><br><span class="line">if c &gt;= k and state == closed: state = open, notified += 1</span><br></pre></td></tr></table></figure>
+
+<p><code>k=3</code> 时 <code>[2.1,2.2,2.5]</code> 触发一次；<code>1.8</code> 把 <code>c</code> 清零；<code>2.6</code> 只到 <code>c=1</code>。总通知数 1。若不做「清零」，第 5 个值会再次开火——这就是「阈值告警抖动」的成因。</p>
+<p><strong>4. 指标记录的最小集合</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">step / loss / grad_norm / tokens_per_second / memory_peak</span><br><span class="line">每 rank 的 step_time / data_wait</span><br><span class="line">数据侧：data_sha / tokenizer_sha / template_sha</span><br></pre></td></tr></table></figure>
+
+<p>toy 的 <code>metrics = &#123;&quot;step&quot;: 42, &quot;loss&quot;: 7.5, &quot;grad_norm&quot;: 100.0, &quot;data_sha&quot;: &quot;bad-shard&quot;&#125;</code> 表达的是「spike 发生时要能立刻回看该步的数据 hash」——没有 <code>data_sha</code>，你只能归因为「数据有问题」而无法定位是哪个 shard。</p>
+<p><strong>5. 导出往返</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">save(state_dict) -&gt; reload -&gt; load_state_dict -&gt; forward</span><br><span class="line">assert (model(x) - copy(x)).abs().max() == 0</span><br></pre></td></tr></table></figure>
+
+<p><code>torch.save</code> + <code>torch.load(weights_only=True)</code> 是安全加载的写法（<code>weights_only=True</code> 禁止 pickle 任意对象，只允许张量与基本类型）。toy 用它强调：<strong>只有 state_dict 的导出才可安全加载</strong>。</p>
+<p><strong>6. 清单字段</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">required = &#123;checkpoint_sha256, model_config, tokenizer_sha256,</span><br><span class="line">            template_sha256, dtype, format, export_schema&#125;</span><br><span class="line">missing  = required - set(manifest)     必须为空</span><br></pre></td></tr></table></figure>
+
+<p>toy 故意删掉 <code>export_schema</code> 并断言 <code>ValueError(&quot;missing export fields: export_schema&quot;)</code>。字段名不是形式主义：缺 <code>tokenizer_sha256</code> 时「模型输出变了」无法区分是权重还是分词器变了。</p>
+<p><strong>7. 词表不匹配</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">model_vocab != tokenizer_vocab  -&gt;  RuntimeError(&quot;vocab mismatch&quot;)</span><br></pre></td></tr></table></figure>
+
+<p><code>100</code> vs <code>99</code> 的差异会让 <code>lm_head</code> 的 <code>[100, C]</code> 与 tokenizer 的 <code>id ∈ [0,99)</code> 错位一位——输出看起来完全正常。</p>
+<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><p>完整脚本：<code>c08_evaluation_observability_export.py</code>。</p>
+<p><strong>第 1 段：分域 accuracy 与题级结果</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line">questions = [</span><br><span class="line">    &#123;<span class="string">&quot;domain&quot;</span>: <span class="string">&quot;math&quot;</span>, <span class="string">&quot;answer&quot;</span>: <span class="string">&quot;4&quot;</span>, <span class="string">&quot;response&quot;</span>: <span class="string">&quot;4&quot;</span>, <span class="string">&quot;id&quot;</span>: <span class="string">&quot;m1&quot;</span>&#125;,</span><br><span class="line">    &#123;<span class="string">&quot;domain&quot;</span>: <span class="string">&quot;math&quot;</span>, <span class="string">&quot;answer&quot;</span>: <span class="string">&quot;9&quot;</span>, <span class="string">&quot;response&quot;</span>: <span class="string">&quot;8&quot;</span>, <span class="string">&quot;id&quot;</span>: <span class="string">&quot;m2&quot;</span>&#125;,</span><br><span class="line">    &#123;<span class="string">&quot;domain&quot;</span>: <span class="string">&quot;code&quot;</span>, <span class="string">&quot;answer&quot;</span>: <span class="string">&quot;ok&quot;</span>, <span class="string">&quot;response&quot;</span>: <span class="string">&quot;ok&quot;</span>, <span class="string">&quot;id&quot;</span>: <span class="string">&quot;c1&quot;</span>&#125;,</span><br><span class="line">]</span><br><span class="line">scores = defaultdict(<span class="built_in">list</span>)</span><br><span class="line"><span class="keyword">for</span> row <span class="keyword">in</span> questions:</span><br><span class="line">    scores[row[<span class="string">&quot;domain&quot;</span>]].append(row[<span class="string">&quot;answer&quot;</span>] == row[<span class="string">&quot;response&quot;</span>])</span><br><span class="line"><span class="keyword">for</span> domain, values <span class="keyword">in</span> scores.items():</span><br><span class="line">    acc = <span class="built_in">sum</span>(values) / <span class="built_in">len</span>(values)</span><br><span class="line">    <span class="keyword">assert</span> <span class="number">0</span> &lt;= acc &lt;= <span class="number">1</span></span><br><span class="line"></span><br><span class="line">overall = <span class="built_in">sum</span>(r[<span class="string">&quot;answer&quot;</span>] == r[<span class="string">&quot;response&quot;</span>] <span class="keyword">for</span> r <span class="keyword">in</span> questions) / <span class="built_in">len</span>(questions)</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">abs</span>(overall - <span class="number">2</span> / <span class="number">3</span>) &lt; <span class="number">1e-12</span></span><br></pre></td></tr></table></figure>
+
+<p><code>math=0.5</code>、<code>code=1.0</code>；<code>overall = 2/3</code>。注意这里的比较是字符串精确相等——真实评测要做归一化&#x2F;抽取，但<strong>归一化规则本身必须版本化</strong>，否则口径漂移。</p>
+<p><strong>第 2 段：污染注入与检测</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">clean_predictions = [<span class="literal">True</span>, <span class="literal">False</span>, <span class="literal">True</span>]</span><br><span class="line">leaked_predictions = [<span class="literal">True</span>, <span class="literal">True</span>, <span class="literal">True</span>]</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">sum</span>(leaked_predictions) / <span class="number">3</span> - <span class="built_in">sum</span>(clean_predictions) / <span class="number">3</span> &gt;= <span class="number">0.3</span></span><br><span class="line"></span><br><span class="line">train = &#123;<span class="string">&quot;a train question&quot;</span>, <span class="string">&quot;holdout exact text&quot;</span>&#125;</span><br><span class="line">holdout = &#123;<span class="string">&quot;holdout exact text&quot;</span>, <span class="string">&quot;new question&quot;</span>&#125;</span><br><span class="line"><span class="keyword">assert</span> (train &amp; holdout) == &#123;<span class="string">&quot;holdout exact text&quot;</span>&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>第 3 段：loss 状态判定与告警状态机</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">losses = [<span class="number">2.2</span>, <span class="number">2.1</span>, <span class="number">2.15</span>, <span class="number">2.14</span>, <span class="number">7.5</span>]</span><br><span class="line">baseline = mean(losses[:-<span class="number">1</span>])</span><br><span class="line">latest = losses[-<span class="number">1</span>]</span><br><span class="line"><span class="keyword">if</span> latest &gt; baseline * <span class="number">2</span>:   state = <span class="string">&quot;abort&quot;</span></span><br><span class="line"><span class="keyword">elif</span> latest &gt; baseline * <span class="number">1.5</span>: state = <span class="string">&quot;warning&quot;</span></span><br><span class="line"><span class="keyword">else</span>: state = <span class="string">&quot;healthy&quot;</span></span><br><span class="line"><span class="keyword">assert</span> state == <span class="string">&quot;abort&quot;</span></span><br></pre></td></tr></table></figure>
+
+<p><code>baseline</code> 是窗口均值 <code>2.1475</code>，<code>latest = 7.5 &gt; 4.295</code> → <code>abort</code>。这里用「窗口均值」而非「上一步」，避免单点抖动被误判。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">threshold = <span class="number">2.0</span></span><br><span class="line">window_values = [<span class="number">2.1</span>, <span class="number">2.2</span>, <span class="number">2.5</span>, <span class="number">1.8</span>, <span class="number">2.6</span>]</span><br><span class="line">breaches = [value &gt; threshold <span class="keyword">for</span> value <span class="keyword">in</span> window_values]</span><br><span class="line">state, notified, consecutive = <span class="string">&quot;closed&quot;</span>, <span class="number">0</span>, <span class="number">0</span></span><br><span class="line"><span class="keyword">for</span> breach <span class="keyword">in</span> breaches:</span><br><span class="line">    consecutive = consecutive + <span class="number">1</span> <span class="keyword">if</span> breach <span class="keyword">else</span> <span class="number">0</span></span><br><span class="line">    <span class="keyword">if</span> consecutive &gt;= <span class="number">3</span> <span class="keyword">and</span> state == <span class="string">&quot;closed&quot;</span>:</span><br><span class="line">        state, notified = <span class="string">&quot;open&quot;</span>, notified + <span class="number">1</span></span><br><span class="line"><span class="keyword">assert</span> state == <span class="string">&quot;open&quot;</span></span><br><span class="line"><span class="keyword">assert</span> notified == <span class="number">1</span></span><br></pre></td></tr></table></figure>
+
+<p>第三次 <code>2.5</code> 让 <code>consecutive=3</code> 开火；<code>1.8</code> 清零；<code>2.6</code> 只到 1，因此 <code>notified</code> 一直是 1。这条断言的价值在于「开火一次就够」——重复通知会把告警通道变成噪音。</p>
+<p><strong>第 4 段：慢 rank 的 p95</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">rank_times = [<span class="number">1.0</span>, <span class="number">1.1</span>, <span class="number">1.0</span>, <span class="number">2.5</span>]</span><br><span class="line">p95 = <span class="built_in">sorted</span>(rank_times)[-<span class="number">1</span>]</span><br><span class="line"><span class="keyword">assert</span> p95 == <span class="number">2.5</span></span><br></pre></td></tr></table></figure>
+
+<p>toy 用「排序取最大值」近似 p95（<code>n=4</code> 时 p95 索引接近末位）。真实的 p95 要用分位数函数；重要的是<strong>报 p95 而不是 mean</strong>。</p>
+<p><strong>第 5 段：吞吐与 MFU 账本</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">valid_tokens, window_seconds = <span class="number">2048</span>, <span class="number">1.6</span></span><br><span class="line">tokens_per_s = valid_tokens / window_seconds</span><br><span class="line"><span class="keyword">assert</span> tokens_per_s == <span class="number">1280.0</span></span><br><span class="line">mfu = (tokens_per_s * <span class="number">6</span> * <span class="number">7_000_000_000</span>) / <span class="number">1e15</span></span><br><span class="line"><span class="keyword">assert</span> <span class="number">0</span> &lt; mfu &lt; <span class="number">1</span></span><br></pre></td></tr></table></figure>
+
+<p><code>6 * P</code> 的近似（前向 2 + 反向 4）只在「所有参数都参与计算、无重算、无 padding」时接近真实。有激活重算时实际 FLOPs 更高，MFU 的分子要乘重算系数——所以<strong>MFU 必须注明是否含重算</strong>。</p>
+<p><strong>第 6 段：导出往返逐值相等</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line">model = torch.nn.Linear(<span class="number">4</span>, <span class="number">3</span>)</span><br><span class="line">state = model.state_dict()</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">tuple</span>(state[<span class="string">&quot;weight&quot;</span>].shape) == (<span class="number">3</span>, <span class="number">4</span>) <span class="keyword">and</span> <span class="built_in">tuple</span>(state[<span class="string">&quot;bias&quot;</span>].shape) == (<span class="number">3</span>,)</span><br><span class="line"></span><br><span class="line"><span class="keyword">with</span> tempfile.TemporaryDirectory() <span class="keyword">as</span> tmp:</span><br><span class="line">    path = os.path.join(tmp, <span class="string">&quot;toy-model.pt&quot;</span>)</span><br><span class="line">    torch.save(state, path)</span><br><span class="line">    reloaded = torch.load(path, weights_only=<span class="literal">True</span>)</span><br><span class="line">    copy = torch.nn.Linear(<span class="number">4</span>, <span class="number">3</span>)</span><br><span class="line">    copy.load_state_dict(reloaded)</span><br><span class="line"></span><br><span class="line">x = torch.randn(<span class="number">2</span>, <span class="number">4</span>)</span><br><span class="line">diff = (model(x) - copy(x)).<span class="built_in">abs</span>().<span class="built_in">max</span>()</span><br><span class="line"><span class="keyword">assert</span> diff.item() == <span class="number">0</span></span><br></pre></td></tr></table></figure>
+
+<p><code>diff == 0</code> 而不是 <code>&lt; 1e-6</code>：同一张量、同一 dtype、同一设备、同一算子，往返必须<strong>逐位相同</strong>。若这里出现 <code>1e-7</code> 级误差，说明中间做了 dtype 转换。</p>
+<p><strong>第 7 段：logits 误差阈值</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">reference = torch.tensor([<span class="number">0.1</span>, <span class="number">0.2</span>, <span class="number">0.7</span>])</span><br><span class="line">candidate = torch.tensor([<span class="number">0.1001</span>, <span class="number">0.1999</span>, <span class="number">0.7000</span>])</span><br><span class="line">max_error = (reference - candidate).<span class="built_in">abs</span>().<span class="built_in">max</span>()</span><br><span class="line"><span class="keyword">assert</span> max_error.item() &lt; <span class="number">0.001</span></span><br></pre></td></tr></table></figure>
+
+<p>这是「不同实现&#x2F;不同精度」之间的阈值，不是「同一实现往返」的阈值。两者要分开：<code>== 0</code> 是往返验收，<code>&lt; 1e-3</code> 是重实现验收。</p>
+<p><strong>第 8 段：清单校验与词表不匹配</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br></pre></td><td class="code"><pre><span class="line">required = &#123;<span class="string">&quot;checkpoint_sha256&quot;</span>, <span class="string">&quot;model_config&quot;</span>, <span class="string">&quot;tokenizer_sha256&quot;</span>,</span><br><span class="line">            <span class="string">&quot;template_sha256&quot;</span>, <span class="string">&quot;dtype&quot;</span>, <span class="string">&quot;format&quot;</span>, <span class="string">&quot;export_schema&quot;</span>&#125;</span><br><span class="line">complete = &#123;<span class="string">&quot;checkpoint_sha256&quot;</span>: <span class="string">&quot;a&quot;</span>, <span class="string">&quot;model_config&quot;</span>: <span class="string">&quot;config.json&quot;</span>,</span><br><span class="line">            <span class="string">&quot;tokenizer_sha256&quot;</span>: <span class="string">&quot;b&quot;</span>, <span class="string">&quot;template_sha256&quot;</span>: <span class="string">&quot;c&quot;</span>,</span><br><span class="line">            <span class="string">&quot;dtype&quot;</span>: <span class="string">&quot;bfloat16&quot;</span>, <span class="string">&quot;format&quot;</span>: <span class="string">&quot;safetensors&quot;</span>, <span class="string">&quot;export_schema&quot;</span>: <span class="string">&quot;1&quot;</span>&#125;</span><br><span class="line">missing = <span class="built_in">dict</span>(complete); missing.pop(<span class="string">&quot;export_schema&quot;</span>)</span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">validate_manifest</span>(<span class="params">manifest</span>):</span><br><span class="line">    missing_fields = required - <span class="built_in">set</span>(manifest)</span><br><span class="line">    <span class="keyword">if</span> missing_fields:</span><br><span class="line">        <span class="keyword">raise</span> ValueError(<span class="string">&quot;missing export fields: &quot;</span> + <span class="string">&quot;,&quot;</span>.join(<span class="built_in">sorted</span>(missing_fields)))</span><br><span class="line"></span><br><span class="line">validate_manifest(complete)</span><br><span class="line"><span class="keyword">try</span>:</span><br><span class="line">    validate_manifest(missing)</span><br><span class="line"><span class="keyword">except</span> ValueError <span class="keyword">as</span> exc:</span><br><span class="line">    <span class="built_in">print</span>(<span class="string">&quot;missing manifest rejected:&quot;</span>, exc)</span><br><span class="line"><span class="keyword">else</span>:</span><br><span class="line">    <span class="keyword">raise</span> AssertionError(<span class="string">&quot;missing export_schema was accepted&quot;</span>)</span><br><span class="line"></span><br><span class="line">model_vocab, tokenizer_vocab = <span class="number">100</span>, <span class="number">99</span></span><br><span class="line"><span class="keyword">try</span>:</span><br><span class="line">    <span class="keyword">if</span> model_vocab != tokenizer_vocab:</span><br><span class="line">        <span class="keyword">raise</span> RuntimeError(<span class="string">&quot;export reject: vocab mismatch&quot;</span>)</span><br><span class="line"><span class="keyword">except</span> RuntimeError <span class="keyword">as</span> exc:</span><br><span class="line">    <span class="built_in">print</span>(<span class="string">&quot;vocab mismatch rejected:&quot;</span>, exc)</span><br><span class="line"><span class="keyword">else</span>:</span><br><span class="line">    <span class="keyword">raise</span> AssertionError(<span class="string">&quot;vocab mismatch was accepted&quot;</span>)</span><br></pre></td></tr></table></figure>
+
+<p><strong>可观测结果</strong>：<code>math=0.5</code>、<code>code=1.0</code>、<code>overall=2/3</code>；泄漏与干净 accuracy 差 <code>1/3</code>；<code>state == &quot;abort&quot;</code>；告警 <code>open</code> 且 <code>notified == 1</code>；<code>p95 = 2.5</code>；<code>tokens/s = 1280</code>、<code>MFU</code> 在 <code>(0,1)</code>；<code>state_dict</code> 往返 <code>max diff == 0</code>；重实现误差 <code>&lt; 1e-3</code>；缺字段与 vocab 不匹配都抛出显式异常。</p>
+<h2 id="实验、失败注入与常见误区"><a href="#实验、失败注入与常见误区" class="headerlink" title="实验、失败注入与常见误区"></a>实验、失败注入与常见误区</h2><h3 id="常见误区"><a href="#常见误区" class="headerlink" title="常见误区"></a>常见误区</h3><p><strong>只报总 accuracy</strong>。掩盖能力剖面；还会掩盖「一个域满分、一个域零分」这种结构性塌方。</p>
+<p><strong>评测集与训练集共享题目</strong>。指标虚高，且是「越训越好」的假象。必须在合并数据前做 <code>train_ids ∩ valid_ids</code> 检查。</p>
+<p><strong>用训练指标当评测指标</strong>。训练 loss 下降只证明优化器在工作；<code>overall</code> 才是能力。两者差距变大要查过拟合、模板与长度偏置。</p>
+<p><strong>告警只看单点阈值</strong>。单点抖动会产生大量误报，最终被静音——然后真正的 spike 被忽略。用「连续 <code>k</code> 项」与「开火后不重复通知」两个机制。</p>
+<p><strong>只看 mean 不看 p95</strong>。<code>[1.0,1.1,1.0,2.5]</code> 的 mean 只有 <code>1.4</code>，但每个 batch 都会卡在 <code>2.5</code> 的 rank 上。</p>
+<p><strong>MFU 当绝对指标横向比较</strong>。分子含重算系数、分母是「峰值」而非「实测可达」；不同硬件、不同 batch、不同 <code>seq_len</code> 的 MFU 不可直接比。</p>
+<p><strong>导出只检查文件存在</strong>。必须在同一份输入上比较 <code>model(x)</code> 与 <code>reloaded(x)</code>；<code>state_dict</code> 往返要 <code>== 0</code>，重实现要 <code>&lt; 阈值</code>。</p>
+<p>**清单里省掉 <code>template_sha256</code>**。模型没变但模板变了，输出会变；没有模板 hash 就无法归因。</p>
+<h3 id="失败注入"><a href="#失败注入" class="headerlink" title="失败注入"></a>失败注入</h3><p><strong>注入 1：评测题泄漏</strong>（见上）——<code>leaked_acc - clean_acc &gt;= 0.3</code>，并打印交集。</p>
+<p><strong>注入 2：告警不滞回</strong>。去掉 <code>consecutive = 0</code> 的重置，<code>notified</code> 变成 2 或 3，断言失败。</p>
+<p><strong>注入 3：<code>state_dict</code> 往返做 dtype 转换</strong>。<code>torch.save(state)</code> 之前把权重 <code>.half()</code> 再 <code>.float()</code> 回写，<code>diff</code> 不再为 0；断言暴露精度损失。</p>
+<p>**注入 4：缺 <code>export_schema</code>**（见上）——<code>ValueError</code>。</p>
+<p><strong>注入 5：vocab 不匹配</strong>（见上）——<code>RuntimeError(&quot;vocab mismatch&quot;)</code>。</p>
+<p><strong>注入 6：只测 <code>answer==response</code> 不做域分组</strong>。把 <code>scores</code> 换成全局单列表，<code>acc_math</code>&#x2F;<code>acc_code</code> 消失，报告无法定位到「code 满分、math 一半」的差异。</p>
+<p><strong>注入 7：p95 用 mean 代替</strong>。把 <code>p95</code> 设为 <code>mean(rank_times)</code>（<code>1.4</code>），断言 <code>== 2.5</code> 失败，暴露「用均值掩盖慢 rank」。</p>
+<h3 id="真实工程对照"><a href="#真实工程对照" class="headerlink" title="真实工程对照"></a>真实工程对照</h3><p>**EleutherAI <code>lm-evaluation-harness</code>**（<code>EleutherAI/lm-evaluation-harness</code>）：</p>
+<ul>
+<li><code>lm_eval/evaluator.py</code>：<code>simple_evaluate</code> 的任务聚合、<code>group</code> 与 <code>subtask</code>（分域指标的工程形态）、<code>bootstrap_iters</code> 置信区间。</li>
+<li><code>lm_eval/tasks/</code>：<code>mmlu</code>、<code>gsm8k</code>、<code>humaneval</code> 等任务定义（<code>filters.py</code> 做文本归一化——「归一化规则必须版本化」的实例）。</li>
+<li><code>lm_eval/models/huggingface.py</code>：模型适配层（tokenizer、<code>apply_chat_template</code>、batch size &#x2F; <code>dtype</code> 设置）。</li>
+</ul>
+<p><strong>PyTorch</strong>（<code>pytorch/pytorch</code>）：</p>
+<ul>
+<li><code>torch/utils/tensorboard/writer.py</code>：<code>SummaryWriter.add_scalar/add_histogram</code>——指标写盘；<code>torch.utils.tensorboard.summary</code> 里的 <code>scalar</code>&#x2F;<code>histogram</code> 编码。</li>
+<li><code>torch/profiler/profiler.py</code>：<code>torch.profiler.profile(activities=[CPU, CUDA], schedule=...)</code> 与 <code>export_chrome_trace</code>——step 时间分解、算子级定位（本篇「告警后归因」的工具）。</li>
+<li><code>torch/cuda/memory.py</code>：<code>max_memory_allocated</code>&#x2F;<code>memory_summary</code>&#x2F;<code>_dump_snapshot</code>——显存指标。</li>
+<li><code>torch/distributed/run.py</code> 与各框架的日志：分布式下「每 rank 的指标」需要聚合（min&#x2F;median&#x2F;p95&#x2F;max），不能只看 rank0。</li>
+</ul>
+<p><strong>torchtitan</strong>（<code>pytorch/torchtitan</code>）：<code>torchtitan/components/metrics.py</code>（<code>MetricsProcessor</code>：在 <code>ranks</code> 上聚合 <code>loss</code>、<code>grad_norm</code>、<code>tokens_per_second</code>、<code>memory_peak</code> 并区分 local&#x2F;global）；<code>torchtitan/train.py</code> 里 <code>build_loss_fn</code>、<code>train_step</code> 把指标写进 <code>Recording</code>——「指标要能按 rank 聚合」的工程实现。</p>
+<p><strong>safetensors &#x2F; HuggingFace</strong>（<code>huggingface/safetensors</code>、<code>huggingface/transformers</code>）：</p>
+<ul>
+<li><code>safetensors/torch.py</code>：<code>save_file</code>&#x2F;<code>load_file</code>（零拷贝、无 pickle 风险）。</li>
+<li><code>transformers/modeling_utils.py</code>：<code>save_pretrained</code>（<code>model.safetensors</code> + <code>config.json</code> + <code>generation_config.json</code>）与 <code>generation_config.json</code> 的 <code>do_sample</code>&#x2F;<code>temperature</code>&#x2F;<code>top_p</code>——「清单」的工程形态。</li>
+<li><code>transformers/utils/__init__.py</code> 的 <code>check_min_version</code> 一类版本守卫。</li>
+<li><code>accelerate</code> 的 <code>save_state</code>&#x2F;<code>load_state</code> 与 <code>transformers.trainer</code> 的 <code>metrics</code> 落盘。</li>
+</ul>
+<p><strong>vLLM</strong>（<code>vllm-project/vllm</code>）：<code>vllm/worker/model_runner.py</code>（<code>ModelRunner</code> 的 <code>execute_model</code>&#x2F;CUDA graph capture）、<code>vllm/config.py</code> 的 <code>ModelConfig</code>（<code>dtype</code>、<code>max_model_len</code>、<code>quantization</code>）与 <code>vllm/model_executor/</code>（权重加载器 <code>weight_utils.py</code> 支持 safetensors&#x2F;pt）。推理侧的「导出验收」通常是「同 prompt 下与 transformers 的 logits 在容差内」——与 toy 的 <code>max_error &lt; 1e-3</code> 同构。</p>
+<p>以上路径以所读版本为准。</p>
+<h3 id="故障诊断手册"><a href="#故障诊断手册" class="headerlink" title="故障诊断手册"></a>故障诊断手册</h3><table>
+<thead>
+<tr>
+<th>症状</th>
+<th>首个怀疑点</th>
+<th>立刻能做的验证</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>总 accuracy 涨但实测变差</td>
+<td>分域差异被平均掉、评测口径变了</td>
+<td>打印每个域的 <code>acc</code> 与题数；核对模板&#x2F;prompt&#x2F;few-shot 版本</td>
+</tr>
+<tr>
+<td>评测分数异常高</td>
+<td>holdout 污染、题面泄漏</td>
+<td><code>train_ids ∩ valid_ids</code>；文本级子串&#x2F;hash 匹配；把 holdout 换一套新题重测</td>
+</tr>
+<tr>
+<td>训练 loss 降但评测不涨</td>
+<td>过拟合、长度偏置、mask 错</td>
+<td>比 train&#x2F;valid loss；看回复长度分布；核对 mask 位置</td>
+</tr>
+<tr>
+<td>告警刷屏</td>
+<td>单点阈值、无滞回、无去重</td>
+<td>改成连续 <code>k</code> 项触发 + 开火后不重复；加滞回带</td>
+</tr>
+<tr>
+<td>告警从不响</td>
+<td>阈值过高、baseline 被 spike 拉高</td>
+<td>用窗口均值而非全量均值；重算阈值并记录</td>
+</tr>
+<tr>
+<td>step 时间看 mean 还行但实际很慢</td>
+<td>慢 rank 被平均掉</td>
+<td>每 rank 打印 <code>min/median/p95/max</code>；p95 与 mean 对比</td>
+</tr>
+<tr>
+<td>MFU 算出来 <code>&gt;1</code></td>
+<td>分子含重算系数但 <code>P</code> 用了错的量级、或分母填了「实测可达」而非峰值</td>
+<td>核对 <code>P</code>、<code>6P</code> 近似、硬件峰值；注明是否含重算</td>
+</tr>
+<tr>
+<td>MFU 很低但 GPU 看起来忙</td>
+<td>通信&#x2F;同步等待、数据饥饿、小 batch</td>
+<td>时间分解：<code>T_compute</code>&#x2F;<code>T_comm</code>&#x2F;<code>T_data</code>；对照第 01&#x2F;04 篇</td>
+</tr>
+<tr>
+<td>导出后输出漂移</td>
+<td>dtype 变化、tokenizer&#x2F;模板版本不同、缺清单字段</td>
+<td>往返 <code>max diff == 0</code>；比对 <code>tokenizer_sha256</code>&#x2F;<code>template_sha256</code>；<code>max_error &lt; 阈值</code></td>
+</tr>
+<tr>
+<td>加载时报 vocab 相关错误</td>
+<td><code>lm_head</code> 行数与 tokenizer 词表不等</td>
+<td>断言 <code>model_vocab == tokenizer_vocab</code>；检查特殊 token 是否被新增</td>
+</tr>
+<tr>
+<td>清单缺字段但加载照常</td>
+<td>校验缺失</td>
+<td><code>required - set(manifest)</code> 断言非空即抛错；<code>exit code != 0</code></td>
+</tr>
+<tr>
+<td><code>torch.load</code> 报 pickling 相关错误</td>
+<td>用了 <code>weights_only=False</code> 或存了自定义对象</td>
+<td>只存 <code>state_dict</code> + 基本类型；<code>torch.load(..., weights_only=True)</code></td>
+</tr>
+</tbody></table>
+<p><strong>诊断顺序</strong>：先验「数据无污染」（交集检查）→ 再验「指标口径一致」（模板&#x2F;解码&#x2F;归一化版本）→ 再验「告警状态机」（连续 <code>k</code>、去重）→ 再验「性能分解」（p95、p95 vs mean、时间三段）→ 最后验「导出往返」（<code>==0</code> 与阈值）。指标不可信时，评测和告警只是在放大错误结论。</p>
+<h3 id="初学者停止检查"><a href="#初学者停止检查" class="headerlink" title="初学者停止检查"></a>初学者停止检查</h3><p>能说出「总 accuracy 与分域 accuracy 的区别」并给出一个能区分两者的例子；能写出一条 holdout 污染检测（至少题级）；能说出告警状态机的三个机制（连续 <code>k</code>、去重、滞回）；能解释为什么报 p95 而不是 mean；能说出 <code>state_dict</code> 往返 <code>==0</code> 与重实现 <code>&lt; 阈值</code> 的区别；能列出导出清单的七类字段并说明缺每一项会怎样。</p>
+<h2 id="验收与下一篇"><a href="#验收与下一篇" class="headerlink" title="验收与下一篇"></a>验收与下一篇</h2><p>本篇可执行脚本：pytorch-training-code&#x2F;c08_evaluation_observability_export.py</p>
+<p><strong>完成标准</strong>：分域 accuracy 与 overall 各自正确且口径明确；污染注入被检测且差值可量化；告警状态机 <code>open</code> 且 <code>notified == 1</code>；<code>p95</code> 与 <code>mean</code> 差值被记录；<code>state_dict</code> 往返 <code>max diff == 0</code>、重实现误差 <code>&lt; 1e-3</code>；缺清单字段与 vocab 不匹配都显式失败。</p>
+<p><a href="/2026/12/13/07-preference-alignment/">上一篇：偏好对齐</a></p>
+<p><a href="/2026/12/13/09-data-feedback-end-to-end/">下一篇：数据回流与端到端项目</a></p>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="reward-container">
+  <div>Buy Me a Coffee</div>
+  <button>
+    赞赏
+  </button>
+  <div class="post-reward">
+      <div>
+        <img src="/images/wechatpayme.png" alt="周淑科 微信">
+        <span>微信</span>
+      </div>
+      <div>
+        <img src="/images/alipayme.jpg" alt="周淑科 支付宝">
+        <span>支付宝</span>
+      </div>
+
+  </div>
+</div>
+
+          
+
+<div class="post-copyright">
+<ul>
+  <li class="post-copyright-author">
+      <strong>本文作者： </strong>周淑科
+  </li>
+  <li class="post-copyright-link">
+      <strong>本文链接：</strong>
+      <a href="https://zhoushuke.github.io/2026/12/13/08-evaluation-observability-export/" title="PyTorch 训练系统 08 — 评测、可观测性与导出：分域指标、告警状态机与清单校验">https://zhoushuke.github.io/2026/12/13/08-evaluation-observability-export/</a>
+  </li>
+  <li class="post-copyright-license">
+      <strong>版权声明： </strong>本站所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="noopener" target="_blank"><i class="fab fa-fw fa-creative-commons"></i>BY-NC-SA</a> 许可协议。转载请保留原文作者及链接！
+  </li>
+</ul>
+</div>
+
+          <div class="post-tags">
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/2026/12/13/07-preference-alignment/" rel="prev" title="PyTorch 训练系统 07 — 偏好对齐：Reward Model、DPO 与 PPO/GRPO">
+                  <i class="fa fa-angle-left"></i> PyTorch 训练系统 07 — 偏好对齐：Reward Model、DPO 与 PPO/GRPO
+                </a>
+            </div>
+            <div class="post-nav-item">
+                <a href="/2026/12/13/09-data-feedback-end-to-end/" rel="next" title="PyTorch 训练系统 09 — 数据回流与端到端项目：从反馈到可复现发布">
+                  PyTorch 训练系统 09 — 数据回流与端到端项目：从反馈到可复现发布 <i class="fa fa-angle-right"></i>
+                </a>
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">周淑科</span>
+  </div>
+<div class="wordcount">
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-chart-line"></i>
+    </span>
+      <span>站点总字数：</span>
+    <span title="站点总字数">1.2m</span>
+  </span>
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-coffee"></i>
+    </span>
+      <span>站点阅读时长 &asymp;</span>
+    <span title="站点阅读时长">17:39</span>
+  </span>
+</div>
+<div class="busuanzi-count">
+    <span class="post-meta-item" id="busuanzi_container_site_uv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-user"></i>
+      </span>
+      <span class="site-uv" title="总访客量">
+        <span id="busuanzi_value_site_uv"></span>
+      </span>
+    </span>
+    <span class="post-meta-item" id="busuanzi_container_site_pv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-eye"></i>
+      </span>
+      <span class="site-pv" title="总访问量">
+        <span id="busuanzi_value_site_pv"></span>
+      </span>
+    </span>
+</div>
+  <div class="powered-by">Powered by <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a>
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="back-to-top" role="button" aria-label="返回顶部">
+    <i class="fa fa-arrow-up fa-lg"></i>
+    <span>0%</span>
+  </div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/motion.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/hexo-generator-searchdb/1.4.1/search.js" integrity="sha256-1kfA5uHPf65M5cphT2dvymhkuyHPQp5A53EGZOnOLmc=" crossorigin="anonymous"></script>
+<script src="/js/third-party/search/local-search.js"></script>
+
+
+
+
+
+
+
+  
+  <script async src="https://cn.vercount.one/js"></script>
+
+
+
+
+
+</body>
+</html>

@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: dark)"><meta name="generator" content="Hexo 6.2.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+
+<link rel="stylesheet" href="/css/main.css">
+
+<link rel="stylesheet" href="https://fonts.loli.net/css?family=Lato:300,300italic,400,400italic,700,700italic%7CRoboto+Mono:300,300italic,400,400italic,700,700italic&display=swap&subset=latin,latin-ext">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" integrity="sha256-5eIC48iZUHmSlSUz9XtjRyK2mzQkHScZY1WdMaoz74E=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/3.1.1/animate.min.css" integrity="sha256-PR7ttpcvz8qrF57fur/yAx1qXMFJeJFiA6pSzWi0OIE=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"zhoushuke.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":true,"version":"8.21.1","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"copycode":{"enable":true,"style":"mac"},"fold":{"enable":true,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":false,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":false,"nav":null},"stickytabs":false,"motion":{"enable":true,"async":false,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"prism":false,"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"},"path":"/search.xml","localsearch":{"enable":true,"top_n_per_article":1,"unescape":false,"preload":false}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="本篇目标：区分「复制参数、聚合梯度」的 DDP 与「分片参数、按需聚合」的 FSDP&#x2F;ZeRO，用两个 gloo 进程验证 all_reduce 与 all_gather 的真实语义，并说明 all-gather &#x2F; reduce-scatter 的形状变化。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="PyTorch 训练系统 03 — 数据并行与显存切分：DDP、FSDP 与 ZeRO">
+<meta property="og:url" content="https://zhoushuke.github.io/2026/12/13/03-data-parallel-sharding/index.html">
+<meta property="og:site_name" content="Z.S.K.&#39;s Records">
+<meta property="og:description" content="本篇目标：区分「复制参数、聚合梯度」的 DDP 与「分片参数、按需聚合」的 FSDP&#x2F;ZeRO，用两个 gloo 进程验证 all_reduce 与 all_gather 的真实语义，并说明 all-gather &#x2F; reduce-scatter 的形状变化。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-13T13:58:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T08:35:38.455Z">
+<meta property="article:author" content="周淑科">
+<meta property="article:tag" content="AI-Infra">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://zhoushuke.github.io/2026/12/13/03-data-parallel-sharding/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":"","permalink":"https://zhoushuke.github.io/2026/12/13/03-data-parallel-sharding/","path":"2026/12/13/03-data-parallel-sharding/","title":"PyTorch 训练系统 03 — 数据并行与显存切分：DDP、FSDP 与 ZeRO"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>PyTorch 训练系统 03 — 数据并行与显存切分：DDP、FSDP 与 ZeRO | Z.S.K.'s Records</title>
+  
+
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage" class="use-motion">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">Z.S.K.'s Records</p>
+      <i class="logo-line"></i>
+    </a>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+        <i class="fa fa-search fa-fw fa-lg"></i>
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="fa fa-home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/ZSK-Profile.pdf" rel="section"><i class="fa fa-user fa-fw"></i>简历</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="fa fa-tags fa-fw"></i>标签</a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="fa fa-th fa-fw"></i>分类</a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="fa fa-archive fa-fw"></i>归档</a></li><li class="menu-item menu-item-commonweal"><a href="/404.html" rel="section"><i class="fa fa-heartbeat fa-fw"></i>公益 404</a></li>
+      <li class="menu-item menu-item-search">
+        <a role="button" class="popup-trigger"><i class="fa fa-search fa-fw"></i>搜索
+        </a>
+      </li>
+  </ul>
+</nav>
+
+
+
+  <div class="search-pop-overlay">
+    <div class="popup search-popup">
+      <div class="search-header">
+        <span class="search-icon">
+          <i class="fa fa-search"></i>
+        </span>
+        <div class="search-input-container">
+          <input autocomplete="off" autocapitalize="off" maxlength="80"
+                placeholder="搜索..." spellcheck="false"
+                type="search" class="search-input">
+        </div>
+        <span class="popup-btn-close" role="button">
+          <i class="fa fa-times-circle"></i>
+        </span>
+      </div>
+      <div class="search-result-container">
+        <div class="search-result-icon">
+          <i class="fa fa-spinner fa-pulse fa-5x"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%A6%82%E5%BF%B5%E6%A6%82%E8%A7%88%EF%BC%9A%E5%89%8D%E7%BD%AE%E4%B8%8E%E8%BE%B9%E7%95%8C"><span class="nav-number">1.</span> <span class="nav-text">概念概览：前置与边界</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%9C%80%E5%B0%8F%E6%9C%BA%E5%88%B6%EF%BC%9A%E5%85%AC%E5%BC%8F%E4%B8%8E%E7%8A%B6%E6%80%81%E6%B5%81"><span class="nav-number">2.</span> <span class="nav-text">最小机制：公式与状态流</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E7%8E%B0%EF%BC%9A%E5%8F%AF%E8%BF%90%E8%A1%8C-toy"><span class="nav-number">3.</span> <span class="nav-text">实现：可运行 toy</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E9%AA%8C%E3%80%81%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5%E4%B8%8E%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.</span> <span class="nav-text">实验、失败注入与常见误区</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.1.</span> <span class="nav-text">常见误区</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5"><span class="nav-number">4.2.</span> <span class="nav-text">失败注入</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E7%9C%9F%E5%AE%9E%E5%B7%A5%E7%A8%8B%E5%AF%B9%E7%85%A7"><span class="nav-number">4.3.</span> <span class="nav-text">真实工程对照</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E6%95%85%E9%9A%9C%E8%AF%8A%E6%96%AD%E6%89%8B%E5%86%8C"><span class="nav-number">4.4.</span> <span class="nav-text">故障诊断手册</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%88%9D%E5%AD%A6%E8%80%85%E5%81%9C%E6%AD%A2%E6%A3%80%E6%9F%A5"><span class="nav-number">4.5.</span> <span class="nav-text">初学者停止检查</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%AA%8C%E6%94%B6%E4%B8%8E%E4%B8%8B%E4%B8%80%E7%AF%87"><span class="nav-number">5.</span> <span class="nav-text">验收与下一篇</span></a></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+    <img class="site-author-image" itemprop="image" alt="周淑科"
+      src="/images/avatar.gif">
+  <p class="site-author-name" itemprop="name">周淑科</p>
+  <div class="site-description" itemprop="description">Better Later Than Never</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">246</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="cc-license animated" itemprop="license">
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" class="cc-opacity" rel="noopener" target="_blank"><img src="https://cdnjs.cloudflare.com/ajax/libs/creativecommons-vocabulary/2020.11.3/assets/license_badges/small/by_nc_sa.svg" alt="Creative Commons"></a>
+  </div>
+
+        </div>
+      </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://zhoushuke.github.io/2026/12/13/03-data-parallel-sharding/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="周淑科">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="Z.S.K.'s Records">
+      <meta itemprop="description" content="Better Later Than Never">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="PyTorch 训练系统 03 — 数据并行与显存切分：DDP、FSDP 与 ZeRO | Z.S.K.'s Records">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          PyTorch 训练系统 03 — 数据并行与显存切分：DDP、FSDP 与 ZeRO
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+
+      <time title="创建时间：2026-12-13 21:58:00" itemprop="dateCreated datePublished" datetime="2026-12-13T21:58:00+08:00">2026-12-13</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/AI-Infra/" itemprop="url" rel="index"><span itemprop="name">AI-Infra</span></a>
+        </span>
+    </span>
+
+  
+    <span class="post-meta-item" title="阅读次数" id="busuanzi_container_page_pv">
+      <span class="post-meta-item-icon">
+        <i class="far fa-eye"></i>
+      </span>
+      <span class="post-meta-item-text">阅读次数：</span>
+      <span id="busuanzi_value_page_pv"></span>
+    </span>
+    <span class="post-meta-break"></span>
+    <span class="post-meta-item" title="本文字数">
+      <span class="post-meta-item-icon">
+        <i class="far fa-file-word"></i>
+      </span>
+      <span class="post-meta-item-text">本文字数：</span>
+      <span>8.7k</span>
+    </span>
+    <span class="post-meta-item" title="阅读时长">
+      <span class="post-meta-item-icon">
+        <i class="far fa-clock"></i>
+      </span>
+      <span class="post-meta-item-text">阅读时长 &asymp;</span>
+      <span>8 分钟</span>
+    </span>
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>本篇目标：区分「复制参数、聚合梯度」的 DDP 与「分片参数、按需聚合」的 FSDP&#x2F;ZeRO，用两个 gloo 进程验证 all_reduce 与 all_gather 的真实语义，并说明 all-gather &#x2F; reduce-scatter 的形状变化。</p>
+</blockquote>
+<span id="more"></span>
+
+<h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：第 00 篇的单卡闭环、第 02 篇的显存账本（知道 <code>P</code> 与 <code>16P</code>）、知道同一模型在多个进程里各有一份副本。</p>
+<p><strong>本篇边界</strong>：CPU gloo 双进程验证集合通信语义（<code>all_reduce</code>、<code>all_gather</code>、<code>barrier</code>）。真实 NCCL、GPU 显存、带宽、拓扑、多机 hang 未验证，文中明确标注。FSDP 的分桶（<code>FlatParameter</code>）、mixed precision 的 <code>reduce_dtype</code>、CPU offload 只做路径对照，不在 toy 里实现。</p>
+<p><strong>两个问题要分清</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">DDP 回答的是「吞吐」：每个 rank 拿完整参数、吃不同数据，</span><br><span class="line">                   反向后把梯度聚合为同一个平均值，再各自 step。</span><br><span class="line">FSDP/ZeRO 回答的是「装不下」：把参数、梯度、优化器状态</span><br><span class="line">                   跨 rank 切开，前向时临时 all-gather，</span><br><span class="line">                   反向时 reduce-scatter 回本地分片。</span><br></pre></td></tr></table></figure>
+
+<p><strong>DDP 不切参数</strong>。这一点是最常见的误解：<code>world_size=2</code> 的 DDP 里，每个进程都有完整的一份 <code>θ</code>、完整的一份 <code>grad</code>、完整的一份 <code>optimizer state</code>。显存没有省一分，省的是「一次 update 用 2 倍数据」的时间。</p>
+<p><strong>DDP 的隐含约定</strong>：所有 rank 必须拥有<strong>相同的</strong>参数副本（由同一 seed 初始化），并在每步拿到<strong>相同的</strong>聚合梯度。任何一条被破坏，各 rank 的 optimizer state 就会发散，<code>all_reduce</code> 之后也不会自己修好——这是「loss 正常但恢复后不一致」的常见根因。</p>
+<p><strong>FSDP&#x2F;ZeRO 的共同目标</strong>：把完整模型状态跨 rank 切分。ZeRO 的阶段名对应切什么：Stage 1 切 optimizer state、Stage 2 再切 gradient、Stage 3 再切 parameter；FSDP 是 PyTorch 侧的等价思路，按层&#x2F;FlatParameter 分片。<strong>不要把阶段名无条件套到所有框架</strong>——实现细节（是否 offload、是否 overlap）会改变实际峰值。</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p><strong>1. DDP 的梯度聚合</strong>。设每个 rank <code>r</code> 计算梯度 <code>g_r</code>，则全局梯度通常是算术平均：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">g = (1/N) * sum_&#123;r=1..N&#125; g_r</span><br><span class="line">θ_&#123;t+1&#125; = θ_t - η * g</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">rank0: θ 副本, g0  --&gt;  all_reduce(average)  --&gt;  g = (g0+g1)/2</span><br><span class="line">rank1: θ 副本, g1  --&gt;  all_reduce(average)  --&gt;  g = (g0+g1)/2</span><br><span class="line">                       两个 rank 各自 optimizer.step()</span><br></pre></td></tr></table></figure>
+
+<p><code>all_reduce(SUM)</code> 的结果是 <code>g0+g1</code>，<code>all_reduce(AVERAGE)</code>（或 SUM 后除以 <code>world_size</code>）才是 DDP 要的。toy 里两种都验证：<code>1.0+3.0=4.0</code> 是 SUM，除以 2 得 <code>2.0</code> 是平均；<code>4.0 / 2.0 == world_size</code> 是那个「SUM 恰好是平均值的 <code>N</code> 倍」的关系式。</p>
+<p>若各 rank 的有效样本数不同，应当按全局有效目标数加权，而不是机械平均——否则「样本多的 rank 梯度被稀释」。这也是第 06 篇 <code>-100</code> mask 的分布式推论：分母 <code>N</code> 必须是全局有效 token 数。</p>
+<p><strong>2. 进程组的四个坐标</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">world_size  = 进程总数</span><br><span class="line">rank        = 当前进程全局编号 [0, world_size)</span><br><span class="line">local_rank  = 当前节点上的设备编号</span><br><span class="line">backend     = gloo（CPU）/ nccl（GPU）</span><br><span class="line">init_method = file://（单机 toy）或 tcp://host:port / env://（多机）</span><br></pre></td></tr></table></figure>
+
+<p><code>file://</code> 用一个空文件做 rendezvous，避开了端口分配与 <code>MASTER_ADDR/PORT</code> 冲突；代价是不能跨机器。生产上 <code>torchrun</code> 用 <code>env://</code> + <code>c10d</code> rendezvous（第 05 篇）。</p>
+<p><strong>3. FSDP&#x2F;ZeRO 的分片与两次 collective</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">完整参数 [P]</span><br><span class="line">  --all_gather--&gt;  当前层的完整参数（前向用，用完释放）</span><br><span class="line">  --forward--&gt;     local activation</span><br><span class="line">  --backward--&gt;    local grad [P/N]</span><br><span class="line">  --reduce_scatter--&gt; 每个 rank 保留自己负责的聚合梯度分片 [P/N]</span><br><span class="line">  --optimizer--&gt;   本 rank 只更新自己的分片</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">N 个 rank：</span><br><span class="line">  参数分片     P/N   （只在计算某层时 all-gather 成 P）</span><br><span class="line">  梯度分片     P/N   （reduce-scatter 后各持一片）</span><br><span class="line">  优化器状态   P/N   （Adam m,v 各 P/N）</span><br></pre></td></tr></table></figure>
+
+<p>稳态显存的解析式从 <code>16P</code> 变成（近似）：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">M_rank ≈ (2+2+4+4+4)P/N + activations + scratch</span><br></pre></td></tr></table></figure>
+
+<p><code>scratch</code> 里最大的一项往往是那一层 all-gather 出来的临时完整参数。这也是为什么 FSDP 的分桶粒度和「用完即释放」的时机直接决定峰值——分桶太大，临时完整参数就大。</p>
+<p><strong>4. 两个 collective 的形状语义</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">all_gather:     输入 [P/N] -&gt; 输出 N 份 [P/N]，拼成 [P]</span><br><span class="line">reduce_scatter: 输入 [P]   -&gt; 逐元素 SUM 后按 rank 切成 [P/N]</span><br></pre></td></tr></table></figure>
+
+<p><code>all_gather</code> 是「每个 rank 都拿到完整的 <code>[P]</code>」；<code>reduce_scatter</code> 是「每个 rank 只拿到 <code>[P/N]</code>，但这 <code>P/N</code> 是全局求和的结果」。校验它们的方式就是 toy 做的：分片 → <code>all_gather</code> → <code>torch.cat</code> → 必须 <code>torch.equal</code> 回原张量。</p>
+<p><strong>5. 通信量与「每一步都要付」的成本</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">DDP:  each step  all_reduce(P)            ≈ 2P 字节（ring all-reduce 双向）</span><br><span class="line">FSDP: each step  all_gather(P) + reduce_scatter(P)</span><br></pre></td></tr></table></figure>
+
+<p>DDP 的梯度可以按 bucket 分批 all-reduce 与反向重叠（第 04 篇）；FSDP 的 all-gather 无法与「还没算到的层」重叠那么多。所以「用 FSDP 省显存，但 step 时间可能变长」是常态，不是实现 bug。</p>
+<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><p>完整脚本：<code>c03_data_parallel_sharding.py</code>（一个 <code>mp.spawn</code> 里同时验证 DDP 与 FSDP 的集合通信语义）。</p>
+<p><strong>第 1 段：all_reduce 的均值语义与 destroy 后不可用</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">local_grad = torch.tensor([<span class="number">1.0</span> <span class="keyword">if</span> rank == <span class="number">0</span> <span class="keyword">else</span> <span class="number">3.0</span>])</span><br><span class="line">dist.all_reduce(local_grad, op=dist.ReduceOp.SUM)</span><br><span class="line">local_grad /= world_size</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">abs</span>(local_grad.item() - <span class="number">2.0</span>) &lt; <span class="number">1e-6</span></span><br><span class="line">dist.barrier()</span><br><span class="line"></span><br><span class="line">sum_grad = torch.tensor([<span class="number">1.0</span> <span class="keyword">if</span> rank == <span class="number">0</span> <span class="keyword">else</span> <span class="number">3.0</span>])</span><br><span class="line">dist.all_reduce(sum_grad, op=dist.ReduceOp.SUM)</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">abs</span>(sum_grad.item() - <span class="number">4.0</span>) &lt; <span class="number">1e-6</span></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">abs</span>(sum_grad.item() / <span class="number">2.0</span> - world_size) &lt; <span class="number">1e-6</span></span><br></pre></td></tr></table></figure>
+
+<p><code>destroy_process_group()</code> 之后再调 <code>barrier()</code> 必须失败：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">try</span>:</span><br><span class="line">    dist.init_process_group(backend=<span class="string">&quot;gloo&quot;</span>, init_method=init_method,</span><br><span class="line">                            rank=rank, world_size=world_size)</span><br><span class="line">    <span class="comment"># ... 上面的 all_reduce / all_gather 断言 ...</span></span><br><span class="line"><span class="keyword">except</span> Exception:</span><br><span class="line">    <span class="keyword">raise</span></span><br><span class="line"><span class="keyword">finally</span>:</span><br><span class="line">    dist.destroy_process_group()</span><br><span class="line"></span><br><span class="line"><span class="keyword">try</span>:</span><br><span class="line">    dist.barrier()</span><br><span class="line"><span class="keyword">except</span> (RuntimeError, ValueError):</span><br><span class="line">    <span class="built_in">print</span>(<span class="string">&quot;rank&quot;</span>, rank, <span class="string">&quot;barrier after destroy: process group unavailable&quot;</span>)</span><br><span class="line"><span class="keyword">else</span>:</span><br><span class="line">    <span class="keyword">raise</span> AssertionError(<span class="string">&quot;process group remained usable after destroy&quot;</span>)</span><br></pre></td></tr></table></figure>
+
+<p>这个断言的意义：<code>destroy</code> 之后<strong>不能再有隐式 collective</strong>。生产代码里最常见的写法是把 <code>destroy</code> 放在 <code>finally</code>，然后某条提前 <code>return</code> 的路径里又调用了 <code>all_reduce</code>——结果是一个 rank 已退出、另一个 rank 永久等待（第 05 篇的 NCCL timeout）。</p>
+<p><strong>第 2 段：all_gather 重拼与分段 optimizer 状态</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line">full = torch.arange(<span class="number">12</span>, dtype=torch.float32)</span><br><span class="line">shards = full.chunk(world_size)</span><br><span class="line">local = shards[rank].clone()</span><br><span class="line"></span><br><span class="line">gathered = [torch.empty_like(local) <span class="keyword">for</span> _ <span class="keyword">in</span> <span class="built_in">range</span>(world_size)]</span><br><span class="line">dist.all_gather(gathered, local)</span><br><span class="line">reassembled = torch.cat(gathered, dim=<span class="number">0</span>)</span><br><span class="line"><span class="keyword">assert</span> reassembled.shape == full.shape</span><br><span class="line"><span class="keyword">assert</span> torch.equal(reassembled, full)</span><br><span class="line"></span><br><span class="line">parameter = torch.nn.Parameter(local)</span><br><span class="line">optimizer = torch.optim.AdamW([parameter], lr=<span class="number">0.01</span>)</span><br><span class="line">parameter.grad = parameter.square()</span><br><span class="line">optimizer.step()</span><br><span class="line">adam = optimizer.state_dict()[<span class="string">&quot;state&quot;</span>][<span class="number">0</span>]</span><br><span class="line"><span class="keyword">assert</span> adam[<span class="string">&quot;exp_avg&quot;</span>].shape == (<span class="number">6</span>,)</span><br><span class="line"><span class="keyword">assert</span> adam[<span class="string">&quot;exp_avg_sq&quot;</span>].shape == (<span class="number">6</span>,)</span><br><span class="line"><span class="keyword">assert</span> adam[<span class="string">&quot;exp_avg&quot;</span>].numel() == <span class="number">6</span></span><br></pre></td></tr></table></figure>
+
+<p>每个 rank 只持有长度 <code>6</code> 的参数分片与同样长度的 <code>m</code>&#x2F;<code>v</code>。<code>12/2 = 6</code> 正是 <code>P/N</code>；optimizer 状态也按同样方式切开，这是「<code>16P</code> 变 <code>16P/N</code>」的来源。</p>
+<p><strong>第 3 段：只在参数分片时的账本</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">P = <span class="number">7_000_000</span></span><br><span class="line">full_state = P * (<span class="number">2</span> + <span class="number">2</span> + <span class="number">4</span> + <span class="number">4</span> + <span class="number">4</span>)     <span class="comment"># 16P</span></span><br><span class="line"><span class="keyword">for</span> world <span class="keyword">in</span> (<span class="number">1</span>, <span class="number">2</span>, <span class="number">4</span>):</span><br><span class="line">    per_rank = full_state / world</span><br><span class="line">    <span class="keyword">assert</span> <span class="built_in">abs</span>(per_rank * world - full_state) &lt; <span class="number">1e-6</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>第 4 段：失败注入——只用 rank0 的分片无法重拼</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">rank0_shard = full.chunk(<span class="number">2</span>)[<span class="number">0</span>].clone()</span><br><span class="line"><span class="keyword">assert</span> rank0_shard.numel() == <span class="number">6</span></span><br><span class="line"><span class="keyword">assert</span> rank0_shard.numel() != full.numel()      <span class="comment"># 缺片必须能被识别</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>可观测结果</strong>：两个 rank 都打印 <code>average 2.0</code> 与 <code>sum 4.0</code>，并在 <code>destroy_process_group()</code> 后出现 <code>process group unavailable</code>；每个 rank 打印本地形状 <code>(6,)</code>、Adam <code>exp_avg</code> 形状 <code>(6,)</code>、重拼后的 <code>[0..11]</code>；<code>world=1/2/4</code> 的每 rank 状态分别是全量的 <code>1/1</code>、<code>1/2</code>、<code>1/4</code>。</p>
+<p><strong>说明</strong>：<code>toy</code> 验证的是 gloo world_size&#x3D;2 的分片与聚合语义。真实 NCCL、GPU 显存、FSDP 分桶、带宽、多机拓扑未验证。</p>
+<h2 id="实验、失败注入与常见误区"><a href="#实验、失败注入与常见误区" class="headerlink" title="实验、失败注入与常见误区"></a>实验、失败注入与常见误区</h2><h3 id="常见误区"><a href="#常见误区" class="headerlink" title="常见误区"></a>常见误区</h3><p><strong>认为 DDP 会切分参数</strong>。参数完整存在，省显存要进 FSDP&#x2F;ZeRO。</p>
+<p><strong>只看参数总量就断言显存节省</strong>。切的是参数 + 梯度 + optimizer，但激活、临时 all-gather、通信桶、缓存不按 <code>P/N</code> 缩放。</p>
+<p><strong>把 <code>P/N</code> 当作每 rank 精确上限</strong>。碎片、缓存和混合精度会让实际峰值更大；<code>reduce_dtype: float32</code> 还会额外占一份。</p>
+<p><strong>认为启动成功就等于通信正确</strong>。必须注入「rank 间梯度不同」并验证平均；再注入「某个 rank 不进 collective」并观察超时（不要把它当成功）。</p>
+<p><strong>用 <code>all_reduce(SUM)</code> 直接当 DDP 梯度</strong>。SUM 是平均值的 <code>N</code> 倍，等价于把学习率乘 <code>N</code>；这是「上多卡后 loss 立刻炸」的高频原因。</p>
+<p><strong>把 <code>barrier()</code> 当同步点到处加</strong>。<code>barrier</code> 会放大慢 rank（第 04 篇），且不会修正梯度；它只保证「都到这里了」。</p>
+<h3 id="失败注入"><a href="#失败注入" class="headerlink" title="失败注入"></a>失败注入</h3><p><strong>注入 1：不同 rank 的梯度不同却没有 all_reduce</strong>。两个 rank 各自用本地梯度 step，<code>param</code> 从第一步就分叉；之后即便补上 <code>all_reduce</code>，分叉的 <code>m/v</code> 也不会自己收敛。</p>
+<p><strong>注入 2：一个 rank 不进 collective</strong>。它表现为另一个 rank 在 <code>all_reduce</code> 里超时（NCCL 默认 <code>TORCH_NCCL_BLOCKING_WAIT</code>&#x2F;<code>timeout</code> 行为随版本变化）。诊断时先确认它没卡在数据加载（第 01 篇的 <code>data_wait</code>），再看通信。</p>
+<p><strong>注入 3：<code>destroy</code> 后再 collective</strong>（见上）——与「rank 提前退出」是同一个 hang 家族。</p>
+<p><strong>注入 4：只用一部分分片重拼</strong>。<code>rank0_shard.numel() != full.numel()</code> 立刻失败；若代码里不写这个断言，「缺片重拼」会静默产出形状正确但内容错乱的张量。</p>
+<p><strong>注入 5：FSDP 下某 rank 不参与 reduce-scatter</strong>。真实 FSDP 会超时或返回不一致参数；toy 层能验证的是：分片数 <code>sum(numel) == P</code> 这一条不变量必须在恢复&#x2F;拼接路径上断言。</p>
+<h3 id="真实工程对照"><a href="#真实工程对照" class="headerlink" title="真实工程对照"></a>真实工程对照</h3><p><strong>PyTorch DDP</strong>（<code>pytorch/pytorch</code>, <code>torch/nn/parallel/distributed.py</code>）：<code>DistributedDataParallel</code> 的 <code>bucket_cap_mb</code>（梯度分桶）、<code>gradient_as_bucket_view</code>、<code>find_unused_parameters</code>（未参与梯度计算的参数会被 <code>mark_ready</code> 跳过）、<code>broadcast_buffers</code>。<code>torch/distributed/distributed_c10d.py</code> 里 <code>init_process_group</code> 的后端与 rendezvous 参数。</p>
+<p><strong>PyTorch FSDP</strong>：FSDP1 在 <code>torch/distributed/fsdp/</code>（<code>fully_sharded_data_parallel.py</code> 的 <code>ShardingStrategy</code>：<code>FULL_SHARD</code>&#x2F;<code>SHARD_GRAD_OP</code>&#x2F;<code>NO_SHARD</code>、<code>MixedPrecision</code>、<code>CPUOffload</code>、<code>FlatParameter</code>）；FSDP2 在 <code>torch/distributed/_composable/fsdp/</code>（<code>fully_shard</code>、<code>FSDPMesh</code>），torch 2.4+ 提供。</p>
+<p><strong>torchtitan</strong>（<code>pytorch/torchtitan</code>, <code>torchtitan/distributed/parallel_dims.py</code> 与 <code>torchtitan/models/llama3/parallelize.py</code>）：<code>parallelize_llama</code> 按 <code>tp</code>&#x2F;<code>pp</code>&#x2F;<code>dp</code>&#x2F;<code>cp</code> 维度调用 <code>colwise_parallel</code>&#x2F;<code>rowwise_parallel</code>&#x2F;<code>fully_shard</code>，并把 <code>dp_shard</code> 与 <code>dp_replicate</code> 分开——「FSDP 的分片维」与「DDP 的复制维」在同一个 4D mesh 里。<code>torchtitan/components/checkpoint.py</code> 处理分布式 checkpoint 的 save&#x2F;load。</p>
+<p><strong>DeepSpeed</strong>（<code>microsoft/DeepSpeed</code>, <code>deepspeed/runtime/engine.py</code>）：<code>zero_optimization.stage</code> 的 1&#x2F;2&#x2F;3 语义、<code>stage3_gather_16bit_weights_on_model_save</code>、<code>offload_param</code>&#x2F;<code>offload_optimizer</code>（nvme&#x2F;cpu）；<code>deepspeed/runtime/zero/stage3.py</code> 是分片实现。<code>deepspeed/runtime/zero/partition_parameters.py</code> 的 <code>Init</code> 上下文用来在初始化阶段就按分片切。</p>
+<p><strong>Megatron-LM</strong>（<code>NVIDIA/Megatron-LM</code>, <code>megatron/core/distributed/</code>）：<code>distributed_data_parallel.py</code>（梯度分桶与 all-reduce 的 overlap）、<code>finalize_model_grads.py</code>。</p>
+<p><strong>torch.distributed.checkpoint</strong>（<code>pytorch/pytorch</code>, <code>torch/distributed/checkpoint/</code>）：<code>save</code>&#x2F;<code>load</code> 的 <code>StateDictOptions(full_state_dict=...)</code>、<code>DefaultSavePlanner</code>、<code>async_save</code>——「分布式分片写盘」的官方实现，第 05 篇再展开。</p>
+<p>以上路径以所读版本为准。</p>
+<h3 id="故障诊断手册"><a href="#故障诊断手册" class="headerlink" title="故障诊断手册"></a>故障诊断手册</h3><table>
+<thead>
+<tr>
+<th>症状</th>
+<th>首个怀疑点</th>
+<th>立刻能做的验证</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>多卡 <code>loss</code> 比单卡立刻炸</td>
+<td><code>all_reduce</code> 用了 SUM 没除 <code>N</code>；lr 未按 <code>B_global</code> 调整</td>
+<td>打印 <code>sum / world_size</code> 与 <code>average</code> 的差；断言聚合后梯度范数与单卡同量级</td>
+</tr>
+<tr>
+<td><code>all_reduce</code> 永久 hang &#x2F; timeout</td>
+<td>某 rank 未进 collective、<code>destroy</code> 后再调、数据耗尽</td>
+<td><code>NCCL_DEBUG=INFO</code>（GPU）；先确认该 rank 是否卡在 <code>data_wait</code>；检查是否有 rank 提前 <code>return</code></td>
+</tr>
+<tr>
+<td><code>NCCL timeout</code> 但进程都活着</td>
+<td>网卡&#x2F;端口不可达、<code>local_rank</code> 与 device 映射错</td>
+<td><code>nvidia-smi topo -m</code>；断言 <code>device = local_rank % visible_devices</code>；逐 rank 打印 <code>rank/world_size</code></td>
+</tr>
+<tr>
+<td>FSDP 开了但显存没降</td>
+<td>用了 <code>SHARD_GRAD_OP</code>&#x2F;<code>NO_SHARD</code>；激活占主导；all-gather 临时张量大</td>
+<td>打印 <code>sharding_strategy</code>；<code>max_memory_allocated()</code> 对比 <code>P/N</code> 账本；减小分桶&#x2F;开启 <code>limit_all_gathers</code></td>
+</tr>
+<tr>
+<td>FSDP 开完 step 变慢</td>
+<td>all-gather 无法与计算重叠、跨机</td>
+<td>看 step 时间分解（第 04 篇）；同节点内先测，再跨节点</td>
+</tr>
+<tr>
+<td>分布式 loss 与单卡不等价</td>
+<td>有效 batch 变了、<code>-100</code> 分母没全局化</td>
+<td>断言 <code>B_global = B_micro * K * D</code>；把样本数与 mask 数在 rank 间 <code>all_reduce(SUM)</code> 后再算 loss</td>
+</tr>
+<tr>
+<td>恢复后各 rank 参数不一致</td>
+<td>恢复时只让 rank0 load 了参数；或初始 seed 不同</td>
+<td>每 rank 打印参数 hash（<code>sum(p.view(-1)[:16])</code>）；load 后用 <code>all_gather</code> 对比</td>
+</tr>
+<tr>
+<td>GPU 显存随 world size 变大而线性下降但不为 0</td>
+<td>每个 rank 仍持有一份「完整参数」用于 all-gather 的层</td>
+<td>确认用的是 FSDP2&#x2F;FSDP1 而非 DDP；看 <code>flat_param.numel()</code></td>
+</tr>
+<tr>
+<td><code>optimizer.step</code> 后各 rank <code>m/v</code> 不同</td>
+<td>聚合梯度不同（如某些 rank 用了未平均的 loss）</td>
+<td>各 rank 对 <code>param.grad</code> 做 <code>all_gather</code> 后逐一比较</td>
+</tr>
+</tbody></table>
+<p><strong>诊断顺序</strong>：先验证「每个 rank 的初始参数相同」→ 再验证「聚合梯度相同」→ 再验证「opt step 后参数相同」→ 最后才看显存与速度。前三条是正确性，后两条是性能；顺序反了会把不收敛当性能问题调。</p>
+<h3 id="初学者停止检查"><a href="#初学者停止检查" class="headerlink" title="初学者停止检查"></a>初学者停止检查</h3><p>能画出每个 rank 的 <code>θ / grad / m,v</code> 在 DDP 与 FSDP 下分别保存在哪；能解释 <code>all_gather</code> 与 <code>reduce_scatter</code> 各自输入输出的形状；能说出 <code>all_reduce(SUM)</code> 与 DDP 平均值差多少；能指出 <code>destroy_process_group()</code> 之后为什么不能有任何 collective。</p>
+<h2 id="验收与下一篇"><a href="#验收与下一篇" class="headerlink" title="验收与下一篇"></a>验收与下一篇</h2><p>本篇可执行脚本：pytorch-training-code&#x2F;c03_data_parallel_sharding.py</p>
+<p><strong>完成标准</strong>：同一输入在两个 rank 上获得相同参数副本与聚合梯度；不同梯度的平均值可验证；分片可重拼且 <code>sum(numel) == P</code>；<code>destroy</code> 后 collective 明确失败；<code>P/N</code> 账本与每 rank Adam 形状一致；缺片重拼会被断言拦下。</p>
+<p><a href="/2026/12/13/02-memory-precision-stability/">上一篇：显存账本、混合精度与可复现实验</a></p>
+<p><a href="/2026/12/13/04-model-parallel-layout/">下一篇：模型并行：Tensor Parallel、Pipeline Parallel 与并行布局</a></p>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="reward-container">
+  <div>Buy Me a Coffee</div>
+  <button>
+    赞赏
+  </button>
+  <div class="post-reward">
+      <div>
+        <img src="/images/wechatpayme.png" alt="周淑科 微信">
+        <span>微信</span>
+      </div>
+      <div>
+        <img src="/images/alipayme.jpg" alt="周淑科 支付宝">
+        <span>支付宝</span>
+      </div>
+
+  </div>
+</div>
+
+          
+
+<div class="post-copyright">
+<ul>
+  <li class="post-copyright-author">
+      <strong>本文作者： </strong>周淑科
+  </li>
+  <li class="post-copyright-link">
+      <strong>本文链接：</strong>
+      <a href="https://zhoushuke.github.io/2026/12/13/03-data-parallel-sharding/" title="PyTorch 训练系统 03 — 数据并行与显存切分：DDP、FSDP 与 ZeRO">https://zhoushuke.github.io/2026/12/13/03-data-parallel-sharding/</a>
+  </li>
+  <li class="post-copyright-license">
+      <strong>版权声明： </strong>本站所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="noopener" target="_blank"><i class="fab fa-fw fa-creative-commons"></i>BY-NC-SA</a> 许可协议。转载请保留原文作者及链接！
+  </li>
+</ul>
+</div>
+
+          <div class="post-tags">
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/2026/12/13/02-memory-precision-stability/" rel="prev" title="PyTorch 训练系统 02 — 显存账本、混合精度、稳定性与可复现实验">
+                  <i class="fa fa-angle-left"></i> PyTorch 训练系统 02 — 显存账本、混合精度、稳定性与可复现实验
+                </a>
+            </div>
+            <div class="post-nav-item">
+                <a href="/2026/12/13/04-model-parallel-layout/" rel="next" title="PyTorch 训练系统 04 — 模型并行：Tensor Parallel、Pipeline Parallel 与并行布局">
+                  PyTorch 训练系统 04 — 模型并行：Tensor Parallel、Pipeline Parallel 与并行布局 <i class="fa fa-angle-right"></i>
+                </a>
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">周淑科</span>
+  </div>
+<div class="wordcount">
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-chart-line"></i>
+    </span>
+      <span>站点总字数：</span>
+    <span title="站点总字数">1.2m</span>
+  </span>
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-coffee"></i>
+    </span>
+      <span>站点阅读时长 &asymp;</span>
+    <span title="站点阅读时长">17:39</span>
+  </span>
+</div>
+<div class="busuanzi-count">
+    <span class="post-meta-item" id="busuanzi_container_site_uv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-user"></i>
+      </span>
+      <span class="site-uv" title="总访客量">
+        <span id="busuanzi_value_site_uv"></span>
+      </span>
+    </span>
+    <span class="post-meta-item" id="busuanzi_container_site_pv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-eye"></i>
+      </span>
+      <span class="site-pv" title="总访问量">
+        <span id="busuanzi_value_site_pv"></span>
+      </span>
+    </span>
+</div>
+  <div class="powered-by">Powered by <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a>
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="back-to-top" role="button" aria-label="返回顶部">
+    <i class="fa fa-arrow-up fa-lg"></i>
+    <span>0%</span>
+  </div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/motion.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/hexo-generator-searchdb/1.4.1/search.js" integrity="sha256-1kfA5uHPf65M5cphT2dvymhkuyHPQp5A53EGZOnOLmc=" crossorigin="anonymous"></script>
+<script src="/js/third-party/search/local-search.js"></script>
+
+
+
+
+
+
+
+  
+  <script async src="https://cn.vercount.one/js"></script>
+
+
+
+
+
+</body>
+</html>

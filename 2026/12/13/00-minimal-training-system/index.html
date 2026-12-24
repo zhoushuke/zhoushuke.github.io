@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: dark)"><meta name="generator" content="Hexo 6.2.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+
+<link rel="stylesheet" href="/css/main.css">
+
+<link rel="stylesheet" href="https://fonts.loli.net/css?family=Lato:300,300italic,400,400italic,700,700italic%7CRoboto+Mono:300,300italic,400,400italic,700,700italic&display=swap&subset=latin,latin-ext">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" integrity="sha256-5eIC48iZUHmSlSUz9XtjRyK2mzQkHScZY1WdMaoz74E=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/3.1.1/animate.min.css" integrity="sha256-PR7ttpcvz8qrF57fur/yAx1qXMFJeJFiA6pSzWi0OIE=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"zhoushuke.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":true,"version":"8.21.1","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"copycode":{"enable":true,"style":"mac"},"fold":{"enable":true,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":false,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":false,"nav":null},"stickytabs":false,"motion":{"enable":true,"async":false,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"prism":false,"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"},"path":"/search.xml","localsearch":{"enable":true,"top_n_per_article":1,"unescape":false,"preload":false}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="本篇目标：在一台 CPU 机器上把「环境校验 → token → logits → 因果 attention → loss&#x2F;反向 → 梯度累积 → checkpoint 恢复」串成一个最小可验证闭环，并用它建立后续九篇共用的形状、状态和断层概念。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="PyTorch 训练系统 00 — 最小可训练系统：环境、token、attention、loss 与可恢复训练">
+<meta property="og:url" content="https://zhoushuke.github.io/2026/12/13/00-minimal-training-system/index.html">
+<meta property="og:site_name" content="Z.S.K.&#39;s Records">
+<meta property="og:description" content="本篇目标：在一台 CPU 机器上把「环境校验 → token → logits → 因果 attention → loss&#x2F;反向 → 梯度累积 → checkpoint 恢复」串成一个最小可验证闭环，并用它建立后续九篇共用的形状、状态和断层概念。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-13T13:55:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T08:35:38.452Z">
+<meta property="article:author" content="周淑科">
+<meta property="article:tag" content="AI-Infra">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://zhoushuke.github.io/2026/12/13/00-minimal-training-system/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":"","permalink":"https://zhoushuke.github.io/2026/12/13/00-minimal-training-system/","path":"2026/12/13/00-minimal-training-system/","title":"PyTorch 训练系统 00 — 最小可训练系统：环境、token、attention、loss 与可恢复训练"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>PyTorch 训练系统 00 — 最小可训练系统：环境、token、attention、loss 与可恢复训练 | Z.S.K.'s Records</title>
+  
+
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage" class="use-motion">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">Z.S.K.'s Records</p>
+      <i class="logo-line"></i>
+    </a>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+        <i class="fa fa-search fa-fw fa-lg"></i>
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="fa fa-home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/ZSK-Profile.pdf" rel="section"><i class="fa fa-user fa-fw"></i>简历</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="fa fa-tags fa-fw"></i>标签</a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="fa fa-th fa-fw"></i>分类</a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="fa fa-archive fa-fw"></i>归档</a></li><li class="menu-item menu-item-commonweal"><a href="/404.html" rel="section"><i class="fa fa-heartbeat fa-fw"></i>公益 404</a></li>
+      <li class="menu-item menu-item-search">
+        <a role="button" class="popup-trigger"><i class="fa fa-search fa-fw"></i>搜索
+        </a>
+      </li>
+  </ul>
+</nav>
+
+
+
+  <div class="search-pop-overlay">
+    <div class="popup search-popup">
+      <div class="search-header">
+        <span class="search-icon">
+          <i class="fa fa-search"></i>
+        </span>
+        <div class="search-input-container">
+          <input autocomplete="off" autocapitalize="off" maxlength="80"
+                placeholder="搜索..." spellcheck="false"
+                type="search" class="search-input">
+        </div>
+        <span class="popup-btn-close" role="button">
+          <i class="fa fa-times-circle"></i>
+        </span>
+      </div>
+      <div class="search-result-container">
+        <div class="search-result-icon">
+          <i class="fa fa-spinner fa-pulse fa-5x"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%A6%82%E5%BF%B5%E6%A6%82%E8%A7%88%EF%BC%9A%E5%89%8D%E7%BD%AE%E4%B8%8E%E8%BE%B9%E7%95%8C"><span class="nav-number">1.</span> <span class="nav-text">概念概览：前置与边界</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%9C%80%E5%B0%8F%E6%9C%BA%E5%88%B6%EF%BC%9A%E5%85%AC%E5%BC%8F%E4%B8%8E%E7%8A%B6%E6%80%81%E6%B5%81"><span class="nav-number">2.</span> <span class="nav-text">最小机制：公式与状态流</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E7%8E%B0%EF%BC%9A%E5%8F%AF%E8%BF%90%E8%A1%8C-toy"><span class="nav-number">3.</span> <span class="nav-text">实现：可运行 toy</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E9%AA%8C%E3%80%81%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5%E4%B8%8E%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.</span> <span class="nav-text">实验、失败注入与常见误区</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.1.</span> <span class="nav-text">常见误区</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5"><span class="nav-number">4.2.</span> <span class="nav-text">失败注入</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E7%9C%9F%E5%AE%9E%E5%B7%A5%E7%A8%8B%E5%AF%B9%E7%85%A7"><span class="nav-number">4.3.</span> <span class="nav-text">真实工程对照</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E6%95%85%E9%9A%9C%E8%AF%8A%E6%96%AD%E6%89%8B%E5%86%8C"><span class="nav-number">4.4.</span> <span class="nav-text">故障诊断手册</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%88%9D%E5%AD%A6%E8%80%85%E5%81%9C%E6%AD%A2%E6%A3%80%E6%9F%A5"><span class="nav-number">4.5.</span> <span class="nav-text">初学者停止检查</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%AA%8C%E6%94%B6%E4%B8%8E%E4%B8%8B%E4%B8%80%E7%AF%87"><span class="nav-number">5.</span> <span class="nav-text">验收与下一篇</span></a></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+    <img class="site-author-image" itemprop="image" alt="周淑科"
+      src="/images/avatar.gif">
+  <p class="site-author-name" itemprop="name">周淑科</p>
+  <div class="site-description" itemprop="description">Better Later Than Never</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">246</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="cc-license animated" itemprop="license">
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" class="cc-opacity" rel="noopener" target="_blank"><img src="https://cdnjs.cloudflare.com/ajax/libs/creativecommons-vocabulary/2020.11.3/assets/license_badges/small/by_nc_sa.svg" alt="Creative Commons"></a>
+  </div>
+
+        </div>
+      </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://zhoushuke.github.io/2026/12/13/00-minimal-training-system/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="周淑科">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="Z.S.K.'s Records">
+      <meta itemprop="description" content="Better Later Than Never">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="PyTorch 训练系统 00 — 最小可训练系统：环境、token、attention、loss 与可恢复训练 | Z.S.K.'s Records">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          PyTorch 训练系统 00 — 最小可训练系统：环境、token、attention、loss 与可恢复训练
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+
+      <time title="创建时间：2026-12-13 21:55:00" itemprop="dateCreated datePublished" datetime="2026-12-13T21:55:00+08:00">2026-12-13</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/AI-Infra/" itemprop="url" rel="index"><span itemprop="name">AI-Infra</span></a>
+        </span>
+    </span>
+
+  
+    <span class="post-meta-item" title="阅读次数" id="busuanzi_container_page_pv">
+      <span class="post-meta-item-icon">
+        <i class="far fa-eye"></i>
+      </span>
+      <span class="post-meta-item-text">阅读次数：</span>
+      <span id="busuanzi_value_page_pv"></span>
+    </span>
+    <span class="post-meta-break"></span>
+    <span class="post-meta-item" title="本文字数">
+      <span class="post-meta-item-icon">
+        <i class="far fa-file-word"></i>
+      </span>
+      <span class="post-meta-item-text">本文字数：</span>
+      <span>9.4k</span>
+    </span>
+    <span class="post-meta-item" title="阅读时长">
+      <span class="post-meta-item-icon">
+        <i class="far fa-clock"></i>
+      </span>
+      <span class="post-meta-item-text">阅读时长 &asymp;</span>
+      <span>9 分钟</span>
+    </span>
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>本篇目标：在一台 CPU 机器上把「环境校验 → token → logits → 因果 attention → loss&#x2F;反向 → 梯度累积 → checkpoint 恢复」串成一个最小可验证闭环，并用它建立后续九篇共用的形状、状态和断层概念。</p>
+</blockquote>
+<span id="more"></span>
+
+<h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：Python 基础、能创建 <code>Tensor</code> 并理解 <code>shape/dtype/device</code>、能对 loss 调 <code>backward()</code> 并读 <code>.grad</code>。不需要 GPU，不需要任何框架封装。</p>
+<p><strong>本篇边界</strong>：本篇只建立最小闭环，不做数据工程、不做并行、不做精度优化、不做后训练。后面每一篇都在这套闭环上替换或扩展一个环节：01 换数据、02 加精度与显存账本、03&#x2F;04 加并行、05 加容错、06&#x2F;07 加后训练、08 加评测与导出、09 把全部串成端到端。</p>
+<p>一个训练系统的最小可验证闭环只有五段：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">environment  版本/设备/精度可报告</span><br><span class="line">token        text -&gt; input_ids -&gt; hidden -&gt; logits</span><br><span class="line">model        causal attention + 残差 + MLP</span><br><span class="line">objective    shifted cross_entropy + -100 mask -&gt; grad</span><br><span class="line">update       optimizer state -&gt; step -&gt; checkpoint</span><br></pre></td></tr></table></figure>
+
+<p><strong>为什么先要有这个闭环</strong>：任何后续复杂度（数据并行、FSDP、LoRA、DPO）都只是在这个闭环上改一个变量。闭环本身跑不通时，引入分布式只会把形状错误变成 hang 或静默错分。</p>
+<p><strong>六类必须能被点名的状态</strong>：环境（Python&#x2F;PyTorch&#x2F;CUDA）、数据（manifest&#x2F;hash）、模型（config&#x2F;init seed）、训练配置（batch&#x2F;LR&#x2F;precision）、runtime（step&#x2F;rng&#x2F;optimizer state）、artifact（loss&#x2F;checkpoint）。只能说出「我改了个参数」的人无法复现实验。</p>
+<p><strong>当前环境的硬约束</strong>：全部示例在 CPU 上运行，gloo 双进程只验证集合通信语义，不验证 NCCL、GPU 显存、带宽和多机拓扑。凡未在硬件上测过的结论，都会在文中明确标注为「未覆盖」。</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p><strong>1. token → hidden → logits</strong>。给定词表大小 <code>V</code>、模型维度 <code>C</code>、序列长度 <code>T</code>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">input_ids [B,T]          dtype=int64，值域 [0,V)</span><br><span class="line">embedding [V,C]</span><br><span class="line">hidden  = embedding(input_ids)        [B,T,C]</span><br><span class="line">lm_head [V,C]（无 bias）</span><br><span class="line">logits  = hidden @ lm_head.weight^T   [B,T,V]</span><br><span class="line">probs   = softmax(logits, dim=-1)     每行和 = 1</span><br></pre></td></tr></table></figure>
+
+<p>词表漂移是本篇第一个需要断言的东西：同一个特殊 token（如 <code>&lt;eos&gt;</code>）在两次导出中编号不同，logits 的形状完全正确但语义已经错了。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">old_vocab[&quot;&lt;eos&gt;&quot;] = 4</span><br><span class="line">new_vocab[&quot;&lt;eos&gt;&quot;] = 3</span><br><span class="line">assert old_vocab[&quot;&lt;eos&gt;&quot;] != new_vocab[&quot;&lt;eos&gt;&quot;]   # 必须显式失败</span><br></pre></td></tr></table></figure>
+
+<p><strong>2. 因果 self-attention</strong>。多头注意力把 <code>C</code> 切成 <code>h</code> 个 <code>d</code> 维头（<code>C = h*d</code>）：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">q,k,v = Linear(C, 3C)(x)             -&gt; [B,T,3,h,d]</span><br><span class="line">scores = q @ k^T / sqrt(d)           -&gt; [B,h,T,T]</span><br><span class="line">scores = masked_fill(scores, triu(1), -inf)   # 未来位置不可见</span><br><span class="line">attn   = softmax(scores, dim=-1)</span><br><span class="line">context= attn @ v                    -&gt; [B,h,T,d] -&gt; [B,T,C]</span><br><span class="line">x = x + out(context)                 # 残差 1</span><br><span class="line">x = x + mlp(LayerNorm(x))            # 残差 2</span><br></pre></td></tr></table></figure>
+
+<p>三条必须成立的断言：形状 <code>[B,T,C]</code> 守恒、<code>attn</code> 每行和为 1、未来列严格为 0。第 3 条是因果性的判据，不是可选项——少了它 loss 会下降，但推理时模型只能看它该看的东西。</p>
+<p><strong>3. shifted cross_entropy 与 mask</strong>。因果语言模型的每个位置 <code>i</code> 预测 <code>i+1</code>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">L = -(1/N) * sum_&#123;i in valid&#125; log p(y_i | y_&lt;i)</span><br><span class="line">valid = (labels != -100)</span><br></pre></td></tr></table></figure>
+
+<p><code>-100</code> 是 PyTorch <code>cross_entropy(ignore_index=-100)</code> 的哨兵值，它同时做三件事：不产生梯度、不进入分母 <code>N</code>、不参与任何指标。当 <code>valid</code> 为空（样本全是 prefix）时 <code>loss</code> 会是 <code>nan</code>，这必须在数据侧拒绝，而不是等训练时熔断。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">loss = cross_entropy(logits.transpose(1,2), labels, ignore_index=-100)  # [B,T,V] -&gt; [1]</span><br><span class="line">grad = d loss / d logits  与 logits 同形 [B,T,V]</span><br></pre></td></tr></table></figure>
+
+<p><strong>4. 梯度累积与全局 batch</strong>。<code>K</code> 个 micro-batch 才做一次 optimizer step 时，每个 micro 的 loss 必须除以 <code>K</code>，否则参数更新量与 <code>K</code> 成正比（等价于把学习率乘了 <code>K</code>）：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">L_accum = (1/K) * sum_&#123;k=1..K&#125; L_k</span><br><span class="line">grad_accum = sum_k (1/K) grad L_k</span><br><span class="line">B_global = B_micro * K * D          # D = 数据并行副本数</span><br></pre></td></tr></table></figure>
+
+<p>以 <code>p^2</code> 为例，<code>p = 1</code>、<code>K = 4</code> 时：除以 <code>K</code> 累积的梯度是 <code>2.0</code>，不除是 <code>8.0</code>。这两个数字不是风格差异，是优化语义差异。</p>
+<p><strong>5. 一个可恢复 step 的状态转移</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">s_t = (param, grad, opt.exp_avg, opt.exp_avg_sq, lr, step, rng)</span><br><span class="line">step: s_t + batch_t -&gt; s_&#123;t+1&#125;</span><br><span class="line">checkpoint: save(s_t) -&gt; reload -&gt; 必须推出相同的 s_&#123;t+1&#125;</span><br></pre></td></tr></table></figure>
+
+<p>Adam&#x2F;AdamW 每个参数元素有 <code>m</code>（一阶矩）和 <code>v</code>（二阶矩）两份同形状态。checkpoint 少存 <code>optimizer</code> 就等于丢掉 <code>m</code>&#x2F;<code>v</code>，恢复后第一步的更新量与不中断时不同，轨迹从此分叉。</p>
+<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><p>完整脚本：<code>c00_minimal_training_system.py</code>，五段依次执行，全部断言在 CPU 上通过。下面按段拆开说明。</p>
+<p><strong>第 1 段：环境与最小闭环</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line">torch.manual_seed(<span class="number">42</span>)</span><br><span class="line">x = torch.linspace(-<span class="number">1</span>, <span class="number">1</span>, <span class="number">128</span>).unsqueeze(<span class="number">1</span>)      <span class="comment"># [128,1]</span></span><br><span class="line">y = <span class="number">3</span> * x + <span class="number">2</span></span><br><span class="line"></span><br><span class="line">weight = torch.nn.Parameter(torch.randn(<span class="number">1</span>))</span><br><span class="line">bias = torch.nn.Parameter(torch.randn(<span class="number">1</span>))</span><br><span class="line">optimizer = torch.optim.Adam([weight, bias], lr=<span class="number">0.05</span>)</span><br><span class="line"></span><br><span class="line">initial_loss = <span class="literal">None</span></span><br><span class="line"><span class="keyword">for</span> step <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">500</span>):</span><br><span class="line">    loss = ((weight * x + bias - y) ** <span class="number">2</span>).mean()</span><br><span class="line">    <span class="keyword">if</span> step == <span class="number">0</span>:</span><br><span class="line">        initial_loss = loss.item()</span><br><span class="line">    optimizer.zero_grad(set_to_none=<span class="literal">True</span>)</span><br><span class="line">    loss.backward()</span><br><span class="line">    optimizer.step()</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> loss.item() &lt; initial_loss          <span class="comment"># 唯一有意义的最小验收</span></span><br></pre></td></tr></table></figure>
+
+<p><code>zero_grad(set_to_none=True)</code> 把 <code>grad</code> 置为 <code>None</code> 而不是 0 张量，省一次写显存；代价是任何依赖「<code>grad</code> 一定存在」的代码会报错——这正是我们想要的显式失败。</p>
+<p><strong>第 2 段：token → logits 与词表漂移</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line">vocab = &#123;<span class="string">&quot;&lt;pad&gt;&quot;</span>: <span class="number">0</span>, <span class="string">&quot;&lt;bos&gt;&quot;</span>: <span class="number">1</span>, <span class="string">&quot;hello&quot;</span>: <span class="number">2</span>, <span class="string">&quot;world&quot;</span>: <span class="number">3</span>, <span class="string">&quot;&lt;eos&gt;&quot;</span>: <span class="number">4</span>&#125;</span><br><span class="line">input_ids = torch.tensor([[<span class="number">1</span>, <span class="number">2</span>, <span class="number">3</span>]])            <span class="comment"># &lt;bos&gt; hello world</span></span><br><span class="line">embedding = nn.Embedding(<span class="built_in">len</span>(vocab), <span class="number">16</span>)</span><br><span class="line">lm_head = nn.Linear(<span class="number">16</span>, <span class="built_in">len</span>(vocab), bias=<span class="literal">False</span>)</span><br><span class="line"></span><br><span class="line">hidden = embedding(input_ids)                    <span class="comment"># [1,3,16]</span></span><br><span class="line">logits = lm_head(hidden)                         <span class="comment"># [1,3,5]</span></span><br><span class="line">probs = logits.softmax(dim=-<span class="number">1</span>)</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> hidden.shape == (<span class="number">1</span>, <span class="number">3</span>, <span class="number">16</span>)</span><br><span class="line"><span class="keyword">assert</span> logits.shape == (<span class="number">1</span>, <span class="number">3</span>, <span class="number">5</span>)</span><br><span class="line"><span class="keyword">assert</span> torch.allclose(probs.<span class="built_in">sum</span>(dim=-<span class="number">1</span>), torch.ones(<span class="number">1</span>, <span class="number">3</span>), atol=<span class="number">1e-6</span>)</span><br><span class="line"><span class="keyword">assert</span> old_vocab[<span class="string">&quot;&lt;eos&gt;&quot;</span>] != new_vocab[<span class="string">&quot;&lt;eos&gt;&quot;</span>]</span><br></pre></td></tr></table></figure>
+
+<p><strong>第 3 段：TinyBlock 因果 attention</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">class</span> <span class="title class_">TinyBlock</span>(nn.Module):</span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">__init__</span>(<span class="params">self, c=<span class="number">16</span>, h=<span class="number">4</span></span>):</span><br><span class="line">        <span class="built_in">super</span>().__init__()</span><br><span class="line">        d = c // h</span><br><span class="line">        self.h, self.d = h, d</span><br><span class="line">        self.qkv = nn.Linear(c, <span class="number">3</span> * c, bias=<span class="literal">False</span>)</span><br><span class="line">        self.out = nn.Linear(c, c)</span><br><span class="line">        self.ln1 = nn.LayerNorm(c)</span><br><span class="line">        self.ln2 = nn.LayerNorm(c)</span><br><span class="line">        self.mlp = nn.Sequential(nn.Linear(c, <span class="number">4</span> * c), nn.GELU(), nn.Linear(<span class="number">4</span> * c, c))</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">forward</span>(<span class="params">self, x</span>):</span><br><span class="line">        b, t, c = x.shape</span><br><span class="line">        qkv = self.qkv(self.ln1(x)).view(b, t, <span class="number">3</span>, self.h, self.d)</span><br><span class="line">        q, k, v = qkv.unbind(dim=<span class="number">2</span>)</span><br><span class="line">        q, k, v = (z.transpose(<span class="number">1</span>, <span class="number">2</span>) <span class="keyword">for</span> z <span class="keyword">in</span> (q, k, v))</span><br><span class="line">        scores = q @ k.transpose(-<span class="number">2</span>, -<span class="number">1</span>) / (self.d ** <span class="number">0.5</span>)</span><br><span class="line">        mask = torch.ones(t, t, dtype=torch.<span class="built_in">bool</span>).triu(<span class="number">1</span>)</span><br><span class="line">        scores = scores.masked_fill(mask, <span class="built_in">float</span>(<span class="string">&quot;-inf&quot;</span>))</span><br><span class="line">        attn = torch.softmax(scores, dim=-<span class="number">1</span>)</span><br><span class="line">        context = (attn @ v).transpose(<span class="number">1</span>, <span class="number">2</span>).contiguous().view(b, t, c)</span><br><span class="line">        x = x + self.out(context)</span><br><span class="line">        <span class="keyword">return</span> x + self.mlp(self.ln2(x))</span><br></pre></td></tr></table></figure>
+
+<p>三条断言：<code>y.shape == x.shape</code>、<code>isfinite(y).all()</code>、未来列 <code>attn</code> 严格为 0。注意 <code>mask</code> 是 <code>triu(1)</code> 而非 <code>triu(0)</code>——对角线必须可见。</p>
+<p><strong>第 4 段：causal loss 与梯度累积</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line">logits = torch.randn(<span class="number">2</span>, <span class="number">5</span>, <span class="number">100</span>, requires_grad=<span class="literal">True</span>)</span><br><span class="line">labels = torch.tensor([[<span class="number">12</span>, <span class="number">30</span>, <span class="number">44</span>, -<span class="number">100</span>, -<span class="number">100</span>],</span><br><span class="line">                       [<span class="number">9</span>, <span class="number">55</span>, <span class="number">77</span>, <span class="number">11</span>, -<span class="number">100</span>]])</span><br><span class="line">loss = nn.functional.cross_entropy(logits.transpose(<span class="number">1</span>, <span class="number">2</span>), labels, ignore_index=-<span class="number">100</span>)</span><br><span class="line">loss.backward()</span><br><span class="line"><span class="keyword">assert</span> logits.grad.shape == logits.shape</span><br><span class="line"><span class="keyword">assert</span> torch.isfinite(loss)</span><br><span class="line"></span><br><span class="line"><span class="keyword">for</span> divide_by_k <span class="keyword">in</span> (<span class="literal">False</span>, <span class="literal">True</span>):</span><br><span class="line">    parameter = nn.Parameter(torch.tensor([<span class="number">1.0</span>]))</span><br><span class="line">    <span class="keyword">for</span> _ <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">4</span>):</span><br><span class="line">        loss_i = parameter.<span class="built_in">pow</span>(<span class="number">2</span>)</span><br><span class="line">        (loss_i / <span class="number">4</span> <span class="keyword">if</span> divide_by_k <span class="keyword">else</span> loss_i).backward()</span><br><span class="line">    accumulated = parameter.grad.item()</span><br><span class="line">    <span class="keyword">assert</span> <span class="built_in">abs</span>(accumulated - (<span class="number">2.0</span> <span class="keyword">if</span> divide_by_k <span class="keyword">else</span> <span class="number">8.0</span>)) &lt; <span class="number">1e-6</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>第 5 段：可恢复训练循环</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br></pre></td><td class="code"><pre><span class="line">torch.manual_seed(<span class="number">123</span>)</span><br><span class="line">p = torch.nn.Parameter(torch.tensor([<span class="number">1.0</span>]))</span><br><span class="line">opt = torch.optim.AdamW([p], lr=<span class="number">0.1</span>)</span><br><span class="line"><span class="keyword">for</span> step <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">3</span>):</span><br><span class="line">    opt.zero_grad(set_to_none=<span class="literal">True</span>)</span><br><span class="line">    p.square().backward()</span><br><span class="line">    opt.step()</span><br><span class="line">    <span class="keyword">if</span> step == <span class="number">1</span>:                    <span class="comment"># 在第 2 步后保存</span></span><br><span class="line">        state = &#123;<span class="string">&quot;step&quot;</span>: step + <span class="number">1</span>, <span class="string">&quot;param&quot;</span>: p.detach().clone(),</span><br><span class="line">                 <span class="string">&quot;adam&quot;</span>: opt.state_dict(), <span class="string">&quot;rng&quot;</span>: torch.random.get_rng_state()&#125;</span><br><span class="line"></span><br><span class="line">torch.save(state, path)</span><br><span class="line">reloaded = torch.load(path, weights_only=<span class="literal">True</span>)</span><br><span class="line"><span class="comment"># 恢复：参数、Adam m/v、rng、step 全部还原</span></span><br><span class="line">p2 = torch.nn.Parameter(reloaded[<span class="string">&quot;param&quot;</span>].clone())</span><br><span class="line">opt2 = torch.optim.AdamW([p2], lr=<span class="number">0.1</span>)</span><br><span class="line">opt2.load_state_dict(copy.deepcopy(reloaded[<span class="string">&quot;adam&quot;</span>]))</span><br><span class="line">torch.random.set_rng_state(reloaded[<span class="string">&quot;rng&quot;</span>])</span><br><span class="line">opt2.zero_grad(set_to_none=<span class="literal">True</span>); p2.square().backward(); opt2.step()</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> reloaded[<span class="string">&quot;step&quot;</span>] == <span class="number">2</span></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">abs</span>(p2.item() - p_ref.item()) &lt; <span class="number">1e-12</span>      <span class="comment"># 与「从未中断」的对照分支一致</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>可观测结果</strong>：线性回归 500 步 loss 严格低于初始值；<code>hidden [1,3,16]</code>、<code>logits [1,3,5]</code>、概率行和为 1；TinyBlock 输出形状守恒且未来注意力为 0；<code>divide_by_k=False/True</code> 的累积梯度分别为 <code>8.0</code> 与 <code>2.0</code>；恢复分支与对照分支的参数差 <code>&lt; 1e-12</code>。</p>
+<h2 id="实验、失败注入与常见误区"><a href="#实验、失败注入与常见误区" class="headerlink" title="实验、失败注入与常见误区"></a>实验、失败注入与常见误区</h2><h3 id="常见误区"><a href="#常见误区" class="headerlink" title="常见误区"></a>常见误区</h3><p><strong>认为固定 seed 就可复现</strong>。数据版本、CUDA kernel 选择、<code>num_workers</code> 下未播种的 generator、分布式 collective 都会改变状态。seed 只是六类状态中的一项。</p>
+<p><strong>把 <code>loss</code> 下降当作模型变好</strong>。本篇的线性回归 loss 下降只证明优化器在工作；SFT&#x2F;RL 阶段同理，训练 loss 下降与能力提升之间隔着模板、mask 和评测集。至少要保留一份独立 holdout。</p>
+<p>**梯度累积时忘记除以 <code>K</code>**。见上文 8.0 &#x2F; 2.0；这是最常见的「改了 batch 就把学习率改坏」的根因。</p>
+<p><strong>把 <code>-100</code> mask 当成可选项</strong>。一旦 prefix 进入 loss，用户问题就被当作要预测的目标，模型学的是复读 prompt。</p>
+<p><strong>认为 checkpoint 只等于 state_dict</strong>。少了 optimizer、scheduler、rng、data cursor、step，恢复后轨迹必然分叉；少了 config 和 data hash，恢复后的实验无法被信任。</p>
+<h3 id="失败注入"><a href="#失败注入" class="headerlink" title="失败注入"></a>失败注入</h3><p><strong>注入 1：恢复时缺失 optimizer 状态</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">restored_opt_missing = <span class="literal">True</span></span><br><span class="line"><span class="keyword">if</span> restored_opt_missing:</span><br><span class="line">    <span class="keyword">raise</span> RuntimeError(<span class="string">&quot;optimizer state missing&quot;</span>)</span><br></pre></td></tr></table></figure>
+
+<p>正确行为是抛错退出，而不是「先用零初始化的 m&#x2F;v 顶一下」——那会让恢复后的第一步更新量比连续训练大一个量级。</p>
+<p><strong>注入 2：<code>-100</code> mask 失效</strong>。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">labels_all_trainable = torch.tensor([[<span class="number">12</span>, <span class="number">30</span>, <span class="number">44</span>, <span class="number">9</span>, <span class="number">11</span>]])   <span class="comment"># 去掉 -100</span></span><br><span class="line">valid = (labels_all_trainable != -<span class="number">100</span>).<span class="built_in">sum</span>().item()</span><br><span class="line"><span class="keyword">assert</span> valid == <span class="number">5</span>                                            <span class="comment"># 本应为 2，暴露 mask 失效</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>注入 3：未来位置泄漏</strong>。把 <code>mask</code> 改成 <code>triu(0)</code> 或删掉 <code>masked_fill</code>，<code>attn</code> 的上三角不再是 0，因果断言立刻失败。这类错误在 loss 曲线上看不出来，只有断言能抓到。</p>
+<p><strong>注入 4：因果 shift 错位</strong>。把 <code>logits</code> 与 <code>labels</code> 同位置对齐（不 shift），loss 依然能降到很低——模型在学「抄当前 token」。这类错误只能用人工检查 <code>input_ids[i] -&gt; labels[i]</code> 关系发现。</p>
+<h3 id="真实工程对照"><a href="#真实工程对照" class="headerlink" title="真实工程对照"></a>真实工程对照</h3><p><strong>nanoGPT</strong>（<code>karpathy/nanoGPT</code>，<code>model.py</code>）：<code>CausalSelfAttention</code> 用一次 <code>nn.Linear(n_embd, 3*n_embd, bias=False)</code> 产出 q&#x2F;k&#x2F;v，再 <code>view/transpose</code> 成头，最后走 <code>F.scaled_dot_product_attention(..., is_causal=True)</code>。与我们的 TinyBlock 差别只在：它用融合算子而不是显式 <code>masked_fill</code>，并在短序列时走因果快的 kernel。<code>train.py</code> 的 <code>get_batch</code> 用 <code>torch.randint</code> 直接切 <code>x = data[i:i+block_size]</code>、<code>y = data[i+1:i+1+block_size]</code>——就是本篇第 4 段的 shift 关系。</p>
+<p><strong>PyTorch 官方</strong>（<code>pytorch/pytorch</code>）：<code>nn.functional.cross_entropy</code> 的 <code>ignore_index</code> 语义、<code>torch.optim.AdamW</code> 的 state_dict 结构可对照 <code>torch/nn/modules/loss.py</code> 与 <code>torch/optim/adamw.py</code>。真实工程的 gradient accumulation 在 <code>torch.nn.utils.clip_grad_norm_</code> 前后顺序不同（先累积再裁剪），本篇 toy 不给结论，第 02 篇讨论。</p>
+<p><strong>torchtitan</strong>（<code>pytorch/torchtitan</code>）：<code>torchtitan/config_manager.py</code> 把 <code>training.seed</code>、<code>training.global_batch_size</code>、<code>training.local_batch_size</code>、<code>training.mixed_precision_param</code> 全部写成配置项，正是本篇「六类状态」的工程化版本；<code>torchtitan/train.py</code> 在启动时打印模型参数数量与并行维度。</p>
+<p><strong>DeepSpeed</strong>（<code>microsoft/DeepSpeed</code>）：<code>deepspeed/utils/logging.py</code> 里的 <code>get_model_num_params</code> 与 <code>deepspeed/runtime/engine.py</code> 的 <code>_configure_checkpoint_prefix</code> 提供同类账本。</p>
+<p>以上路径以所读版本为准；仓库迭代会重命名文件，核对时先看 <code>git log -1 --date=short</code>。</p>
+<h3 id="故障诊断手册"><a href="#故障诊断手册" class="headerlink" title="故障诊断手册"></a>故障诊断手册</h3><table>
+<thead>
+<tr>
+<th>症状</th>
+<th>首个怀疑点</th>
+<th>立刻能做的验证</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>loss</code> 是 <code>nan</code></td>
+<td><code>valid=0</code> 的 batch（全 <code>-100</code>）或 lr 过大</td>
+<td>打印 <code>(labels != -100).sum()</code>；把 lr 降 10 倍重跑 5 步</td>
+</tr>
+<tr>
+<td><code>loss</code> 不下降</td>
+<td>因果 shift 错位、mask 失效、优化器没 step</td>
+<td>断言 <code>labels[i] == input_ids[i+1]</code>；打印 <code>optimizer.param_groups[0][&quot;lr&quot;]</code></td>
+</tr>
+<tr>
+<td>形状报错 <code>[B,T,V]</code> vs <code>[B,V,T]</code></td>
+<td><code>cross_entropy</code> 要求 <code>[B,V,T]</code></td>
+<td><code>logits.transpose(1,2)</code>，并断言 <code>X.shape == (B,T,V)</code></td>
+</tr>
+<tr>
+<td><code>attn</code> 有 <code>nan</code></td>
+<td><code>-inf</code> 未加在 softmax 之前、dtype 溢出</td>
+<td><code>assert torch.isfinite(attn).all()</code>；检查 <code>masked_fill</code> 是否在 softmax 前</td>
+</tr>
+<tr>
+<td>恢复后 loss 跳变</td>
+<td>checkpoint 缺 optimizer&#x2F;scheduler&#x2F;rng&#x2F;step</td>
+<td>对比恢复前后第一步的 <code>grad</code> 与 <code>param</code>；断言差 <code>&lt; 1e-12</code></td>
+</tr>
+<tr>
+<td>重启后随机性不同</td>
+<td><code>rng</code> 未存或 DataLoader worker 未播种</td>
+<td>保存 <code>torch.random.get_rng_state()</code> &#x2F; <code>torch.cuda.get_rng_state()</code>；给 worker 设 <code>generator</code></td>
+</tr>
+<tr>
+<td>CUDA OOM 立刻发生</td>
+<td>单层就把模型放满、<code>seq_len</code> 乘了 batch</td>
+<td>用 <code>torch.cuda.max_memory_allocated()</code> 打印单步峰值，再拆 batch</td>
+</tr>
+<tr>
+<td>吞吐远低于预期</td>
+<td>每步都打印&#x2F;同步；<code>loss.item()</code> 在循环里</td>
+<td>把 <code>.item()</code>、<code>.cpu()</code> 移出内循环；用 <code>torch.profiler</code> 看 step 时间分解</td>
+</tr>
+</tbody></table>
+<p><strong>诊断顺序</strong>：先看形状断言是否通过（形状错会伪装成 loss 异常）→ 再看梯度是否 finite → 再看 loss 是否下降 → 最后才看收敛速度。跳过前两步直接调超参数，是把 bug 当 hyperparameter 调。</p>
+<h3 id="初学者停止检查"><a href="#初学者停止检查" class="headerlink" title="初学者停止检查"></a>初学者停止检查</h3><p>能列出环境、数据、模型、训练、runtime、artifact 六类状态；能区分 <code>B_global / B_micro / K</code>；能解释 <code>-100</code> 为什么同时影响梯度、分母和指标；能说出恢复时为什么必须有 optimizer 和 rng；能在 CPU 上跑通一次「保存 → 恢复 → 与对照分支一致」。</p>
+<h2 id="验收与下一篇"><a href="#验收与下一篇" class="headerlink" title="验收与下一篇"></a>验收与下一篇</h2><p>本篇可执行脚本：pytorch-training-code&#x2F;c00_minimal_training_system.py</p>
+<p><strong>完成标准</strong>：同一命令连续运行两次，参数与关键指标一致或差异有阈值解释；checkpoint 可恢复到相同下一步；注入缺 optimizer、mask 失效、未来泄漏时明确失败；artifact 带配置、数据 hash 和 step。</p>
+<p><a href="/2026/12/13/01-pretraining-data-system/">下一篇：预训练数据系统：去重、packing、分片与高吞吐迭代</a></p>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="reward-container">
+  <div>Buy Me a Coffee</div>
+  <button>
+    赞赏
+  </button>
+  <div class="post-reward">
+      <div>
+        <img src="/images/wechatpayme.png" alt="周淑科 微信">
+        <span>微信</span>
+      </div>
+      <div>
+        <img src="/images/alipayme.jpg" alt="周淑科 支付宝">
+        <span>支付宝</span>
+      </div>
+
+  </div>
+</div>
+
+          
+
+<div class="post-copyright">
+<ul>
+  <li class="post-copyright-author">
+      <strong>本文作者： </strong>周淑科
+  </li>
+  <li class="post-copyright-link">
+      <strong>本文链接：</strong>
+      <a href="https://zhoushuke.github.io/2026/12/13/00-minimal-training-system/" title="PyTorch 训练系统 00 — 最小可训练系统：环境、token、attention、loss 与可恢复训练">https://zhoushuke.github.io/2026/12/13/00-minimal-training-system/</a>
+  </li>
+  <li class="post-copyright-license">
+      <strong>版权声明： </strong>本站所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="noopener" target="_blank"><i class="fab fa-fw fa-creative-commons"></i>BY-NC-SA</a> 许可协议。转载请保留原文作者及链接！
+  </li>
+</ul>
+</div>
+
+          <div class="post-tags">
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/2026/12/13/README/" rel="prev" title="基于 PyTorch 实现模型训练完整系列">
+                  <i class="fa fa-angle-left"></i> 基于 PyTorch 实现模型训练完整系列
+                </a>
+            </div>
+            <div class="post-nav-item">
+                <a href="/2026/12/13/01-pretraining-data-system/" rel="next" title="PyTorch 训练系统 01 — 预训练数据系统：去重、tokenize、packing、分片与高吞吐迭代">
+                  PyTorch 训练系统 01 — 预训练数据系统：去重、tokenize、packing、分片与高吞吐迭代 <i class="fa fa-angle-right"></i>
+                </a>
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">周淑科</span>
+  </div>
+<div class="wordcount">
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-chart-line"></i>
+    </span>
+      <span>站点总字数：</span>
+    <span title="站点总字数">1.2m</span>
+  </span>
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-coffee"></i>
+    </span>
+      <span>站点阅读时长 &asymp;</span>
+    <span title="站点阅读时长">17:39</span>
+  </span>
+</div>
+<div class="busuanzi-count">
+    <span class="post-meta-item" id="busuanzi_container_site_uv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-user"></i>
+      </span>
+      <span class="site-uv" title="总访客量">
+        <span id="busuanzi_value_site_uv"></span>
+      </span>
+    </span>
+    <span class="post-meta-item" id="busuanzi_container_site_pv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-eye"></i>
+      </span>
+      <span class="site-pv" title="总访问量">
+        <span id="busuanzi_value_site_pv"></span>
+      </span>
+    </span>
+</div>
+  <div class="powered-by">Powered by <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a>
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="back-to-top" role="button" aria-label="返回顶部">
+    <i class="fa fa-arrow-up fa-lg"></i>
+    <span>0%</span>
+  </div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/motion.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/hexo-generator-searchdb/1.4.1/search.js" integrity="sha256-1kfA5uHPf65M5cphT2dvymhkuyHPQp5A53EGZOnOLmc=" crossorigin="anonymous"></script>
+<script src="/js/third-party/search/local-search.js"></script>
+
+
+
+
+
+
+
+  
+  <script async src="https://cn.vercount.one/js"></script>
+
+
+
+
+
+</body>
+</html>
