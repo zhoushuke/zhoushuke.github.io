@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: dark)"><meta name="generator" content="Hexo 6.2.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+
+<link rel="stylesheet" href="/css/main.css">
+
+<link rel="stylesheet" href="https://fonts.loli.net/css?family=Lato:300,300italic,400,400italic,700,700italic%7CRoboto+Mono:300,300italic,400,400italic,700,700italic&display=swap&subset=latin,latin-ext">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" integrity="sha256-5eIC48iZUHmSlSUz9XtjRyK2mzQkHScZY1WdMaoz74E=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/3.1.1/animate.min.css" integrity="sha256-PR7ttpcvz8qrF57fur/yAx1qXMFJeJFiA6pSzWi0OIE=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"zhoushuke.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":true,"version":"8.21.1","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"copycode":{"enable":true,"style":"mac"},"fold":{"enable":true,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":false,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":false,"nav":null},"stickytabs":false,"motion":{"enable":true,"async":false,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"prism":false,"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"},"path":"/search.xml","localsearch":{"enable":true,"top_n_per_article":1,"unescape":false,"preload":false}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="本篇目标：把训练 checkpoint 转成可部署格式，并用相同模板验证 logits、生成和 KV Cache。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="PyTorch 模型训练系列 24 — 权重导出与推理验证">
+<meta property="og:url" content="https://zhoushuke.github.io/2026/12/13/24-export-inference/index.html">
+<meta property="og:site_name" content="Z.S.K.&#39;s Records">
+<meta property="og:description" content="本篇目标：把训练 checkpoint 转成可部署格式，并用相同模板验证 logits、生成和 KV Cache。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-13T13:59:00.000Z">
+<meta property="article:modified_time" content="2026-12-13T14:10:20.451Z">
+<meta property="article:author" content="周淑科">
+<meta property="article:tag" content="AI-Infra,PyTorch,Export,Inference">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://zhoushuke.github.io/2026/12/13/24-export-inference/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":"","permalink":"https://zhoushuke.github.io/2026/12/13/24-export-inference/","path":"2026/12/13/24-export-inference/","title":"PyTorch 模型训练系列 24 — 权重导出与推理验证"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>PyTorch 模型训练系列 24 — 权重导出与推理验证 | Z.S.K.'s Records</title>
+  
+
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage" class="use-motion">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">Z.S.K.'s Records</p>
+      <i class="logo-line"></i>
+    </a>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+        <i class="fa fa-search fa-fw fa-lg"></i>
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="fa fa-home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/ZSK-Profile.pdf" rel="section"><i class="fa fa-user fa-fw"></i>简历</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="fa fa-tags fa-fw"></i>标签</a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="fa fa-th fa-fw"></i>分类</a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="fa fa-archive fa-fw"></i>归档</a></li><li class="menu-item menu-item-commonweal"><a href="/404.html" rel="section"><i class="fa fa-heartbeat fa-fw"></i>公益 404</a></li>
+      <li class="menu-item menu-item-search">
+        <a role="button" class="popup-trigger"><i class="fa fa-search fa-fw"></i>搜索
+        </a>
+      </li>
+  </ul>
+</nav>
+
+
+
+  <div class="search-pop-overlay">
+    <div class="popup search-popup">
+      <div class="search-header">
+        <span class="search-icon">
+          <i class="fa fa-search"></i>
+        </span>
+        <div class="search-input-container">
+          <input autocomplete="off" autocapitalize="off" maxlength="80"
+                placeholder="搜索..." spellcheck="false"
+                type="search" class="search-input">
+        </div>
+        <span class="popup-btn-close" role="button">
+          <i class="fa fa-times-circle"></i>
+        </span>
+      </div>
+      <div class="search-result-container">
+        <div class="search-result-icon">
+          <i class="fa fa-spinner fa-pulse fa-5x"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%A6%82%E5%BF%B5%E6%A6%82%E8%A7%88%EF%BC%9A%E5%89%8D%E7%BD%AE%E4%B8%8E%E8%BE%B9%E7%95%8C"><span class="nav-number">1.</span> <span class="nav-text">概念概览：前置与边界</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%9C%80%E5%B0%8F%E6%9C%BA%E5%88%B6%EF%BC%9A%E5%85%AC%E5%BC%8F%E4%B8%8E%E7%8A%B6%E6%80%81%E6%B5%81"><span class="nav-number">2.</span> <span class="nav-text">最小机制：公式与状态流</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E7%8E%B0%EF%BC%9A%E5%8F%AF%E8%BF%90%E8%A1%8C-toy"><span class="nav-number">3.</span> <span class="nav-text">实现：可运行 toy</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E9%AA%8C%E3%80%81%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5%E4%B8%8E%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.</span> <span class="nav-text">实验、失败注入与常见误区</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E6%AD%A3%E5%B8%B8%E5%AE%9E%E9%AA%8C"><span class="nav-number">4.1.</span> <span class="nav-text">正常实验</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5"><span class="nav-number">4.2.</span> <span class="nav-text">失败注入</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.3.</span> <span class="nav-text">常见误区</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%AA%8C%E6%94%B6%E4%B8%8E%E4%B8%8B%E4%B8%80%E7%AF%87"><span class="nav-number">5.</span> <span class="nav-text">验收与下一篇</span></a></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+    <img class="site-author-image" itemprop="image" alt="周淑科"
+      src="/images/avatar.gif">
+  <p class="site-author-name" itemprop="name">周淑科</p>
+  <div class="site-description" itemprop="description">Better Later Than Never</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">32</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="cc-license animated" itemprop="license">
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" class="cc-opacity" rel="noopener" target="_blank"><img src="https://cdnjs.cloudflare.com/ajax/libs/creativecommons-vocabulary/2020.11.3/assets/license_badges/small/by_nc_sa.svg" alt="Creative Commons"></a>
+  </div>
+
+        </div>
+      </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://zhoushuke.github.io/2026/12/13/24-export-inference/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="周淑科">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="Z.S.K.'s Records">
+      <meta itemprop="description" content="Better Later Than Never">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="PyTorch 模型训练系列 24 — 权重导出与推理验证 | Z.S.K.'s Records">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          PyTorch 模型训练系列 24 — 权重导出与推理验证
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+
+      <time title="创建时间：2026-12-13 21:59:00" itemprop="dateCreated datePublished" datetime="2026-12-13T21:59:00+08:00">2026-12-13</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/AI-Infra/" itemprop="url" rel="index"><span itemprop="name">AI-Infra</span></a>
+        </span>
+    </span>
+
+  
+    <span class="post-meta-item" title="阅读次数" id="busuanzi_container_page_pv">
+      <span class="post-meta-item-icon">
+        <i class="far fa-eye"></i>
+      </span>
+      <span class="post-meta-item-text">阅读次数：</span>
+      <span id="busuanzi_value_page_pv"></span>
+    </span>
+    <span class="post-meta-break"></span>
+    <span class="post-meta-item" title="本文字数">
+      <span class="post-meta-item-icon">
+        <i class="far fa-file-word"></i>
+      </span>
+      <span class="post-meta-item-text">本文字数：</span>
+      <span>3.2k</span>
+    </span>
+    <span class="post-meta-item" title="阅读时长">
+      <span class="post-meta-item-icon">
+        <i class="far fa-clock"></i>
+      </span>
+      <span class="post-meta-item-text">阅读时长 &asymp;</span>
+      <span>3 分钟</span>
+    </span>
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>本篇目标：把训练 checkpoint 转成可部署格式，并用相同模板验证 logits、生成和 KV Cache。</p>
+</blockquote>
+<span id="more"></span>
+
+<h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：理解state_dict、模型config、dtype、EOS&#x2F;BOS、chat template和KV cache；知道checkpoint可能含optimizer和训练状态。</p>
+<p>导出是把训练状态转换为另一个可执行版本，而不是复制一个目录。至少保留模型权重、配置、tokenizer、chat template、dtype、算子或format版本和校验hash。</p>
+<p>本篇展示safetensors&#x2F;ONNX等概念和toy shape；真实量化导出、kernel兼容和模型服务需要目标格式和运行时。</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>常见格式：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">PyTorch .pt: Python对象或state_dict</span><br><span class="line">safetensors: 张量名和dtype元数据</span><br><span class="line">ONNX: 图、算子、shape和外部运行时</span><br><span class="line">GGUF/量化格式: base quant、k/v、runtime layout</span><br></pre></td></tr></table></figure>
+
+<p>导出必须匹配：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">tokenizer vocab != model embedding -&gt; shape/index mismatch</span><br><span class="line">dtype mismatch -&gt; overflow or precision change</span><br><span class="line">model config mismatch -&gt; attention/layout mismatch</span><br><span class="line">chat template mismatch -&gt; prompt semantics mismatch</span><br><span class="line">runtime operator mismatch -&gt; unsupported kernel</span><br><span class="line">KV cache layout mismatch -&gt; wrong incremental logits</span><br></pre></td></tr></table></figure>
+
+<p>权重重命名后可比较张量集合：</p>
+<p>$$<br>\text{coverage}<br>&#x3D;\frac{|K_{\text{expected}}\cap K_{\text{exported}}|}<br>{|K_{\text{expected}}|}<br>$$</p>
+<p>期望1.0表示每个期望权重都存在，但不保证dtype、shape或数值一致。</p>
+<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"></span><br><span class="line">model = torch.nn.Linear(<span class="number">4</span>, <span class="number">3</span>)</span><br><span class="line">state = model.state_dict()</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">tuple</span>(state[<span class="string">&quot;weight&quot;</span>].shape) == (<span class="number">3</span>,<span class="number">4</span>)</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">tuple</span>(state[<span class="string">&quot;bias&quot;</span>].shape) == (<span class="number">3</span>,)</span><br><span class="line"></span><br><span class="line">torch.save(state, <span class="string">&quot;toy-model.pt&quot;</span>)</span><br><span class="line">reloaded = torch.load(<span class="string">&quot;toy-model.pt&quot;</span>, weights_only=<span class="literal">True</span>)</span><br><span class="line">copy = torch.nn.Linear(<span class="number">4</span>, <span class="number">3</span>)</span><br><span class="line">copy.load_state_dict(reloaded)</span><br><span class="line"></span><br><span class="line">x = torch.randn(<span class="number">2</span>,<span class="number">4</span>)</span><br><span class="line">diff = (model(x)-copy(x)).<span class="built_in">abs</span>().<span class="built_in">max</span>()</span><br><span class="line"><span class="keyword">assert</span> diff.item() == <span class="number">0</span></span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;max diff&quot;</span>, diff.item())</span><br></pre></td></tr></table></figure>
+
+<p><strong>可观测结果</strong>：<code>torch.save</code> 后使用 <code>weights_only=True</code> 重载并加载到新 Linear 时，导出前后完整状态逐值相等，最大差值为 <code>0.0</code>。导出清单缺少 <code>export_schema</code> 等必需字段时必须抛出 <code>ValueError</code>，不能只打印缺失字段或继续导出。</p>
+<p>导出清单toy：</p>
+<figure class="highlight json"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="punctuation">&#123;</span></span><br><span class="line">  <span class="attr">&quot;checkpoint_sha256&quot;</span><span class="punctuation">:</span> <span class="string">&quot;&lt;training checkpoint&gt;&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;model_config&quot;</span><span class="punctuation">:</span> <span class="string">&quot;config.json&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;tokenizer_sha256&quot;</span><span class="punctuation">:</span> <span class="string">&quot;&lt;tokenizer&gt;&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;template_sha256&quot;</span><span class="punctuation">:</span> <span class="string">&quot;&lt;template&gt;&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;dtype&quot;</span><span class="punctuation">:</span> <span class="string">&quot;bfloat16&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;format&quot;</span><span class="punctuation">:</span> <span class="string">&quot;safetensors&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;export_schema&quot;</span><span class="punctuation">:</span> <span class="string">&quot;1&quot;</span></span><br><span class="line"><span class="punctuation">&#125;</span></span><br></pre></td></tr></table></figure>
+
+<p>真实导出后应比较相同输入的reference logits和export logits：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">reference = torch.tensor([<span class="number">0.1</span>,<span class="number">0.2</span>,<span class="number">0.7</span>])</span><br><span class="line">candidate = torch.tensor([<span class="number">0.1001</span>,<span class="number">0.1999</span>,<span class="number">0.7000</span>])</span><br><span class="line">max_error = (reference-candidate).<span class="built_in">abs</span>().<span class="built_in">max</span>()</span><br><span class="line"><span class="keyword">assert</span> max_error.item() &lt; <span class="number">0.001</span></span><br></pre></td></tr></table></figure>
+
+<p>阈值应按量化和runtime精度设置，不能对所有格式使用相同容差。</p>
+<h2 id="实验、失败注入与常见误区"><a href="#实验、失败注入与常见误区" class="headerlink" title="实验、失败注入与常见误区"></a>实验、失败注入与常见误区</h2><h3 id="正常实验"><a href="#正常实验" class="headerlink" title="正常实验"></a>正常实验</h3><p>正常实验固定相同prompt和decode参数，至少比较：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">训练checkpoint的Pytorch forward</span><br><span class="line">导出格式的Pytorch forward</span><br><span class="line">目标runtime的logits</span><br><span class="line">目标runtime的生成结果</span><br><span class="line">带KV cache和不带KV cache的增量生成</span><br></pre></td></tr></table></figure>
+
+<p>正常短prompt可验证每个token位置；长prompt可暴露position、padding和attention mask差异。</p>
+<h3 id="失败注入"><a href="#失败注入" class="headerlink" title="失败注入"></a>失败注入</h3><p>故意注入错误tokenizer或模型配置：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">model_vocab = <span class="number">100</span></span><br><span class="line">tokenizer_vocab = <span class="number">99</span></span><br><span class="line"><span class="keyword">assert</span> model_vocab != tokenizer_vocab</span><br><span class="line"><span class="keyword">if</span> model_vocab != tokenizer_vocab:</span><br><span class="line">    <span class="keyword">raise</span> RuntimeError(<span class="string">&quot;export reject: vocab mismatch&quot;</span>)</span><br></pre></td></tr></table></figure>
+
+<p>另一个注入是只导出weight不导出chat template。纯文本生成可能相同，但多轮对话模板会改变角色或system消息，不能用单句响应证明兼容。</p>
+<p>KV cache注入：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">full prompt forward</span><br><span class="line">  -&gt; logits + KV</span><br><span class="line">incremental token forward</span><br><span class="line">  -&gt; logits + appended KV</span><br></pre></td></tr></table></figure>
+
+<p>比较：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">full(next token)</span><br><span class="line">vs incremental(prefix+token)</span><br></pre></td></tr></table></figure>
+
+<p>预期位置和mask一致时，next logits在容差内相同。</p>
+<h3 id="常见误区"><a href="#常见误区" class="headerlink" title="常见误区"></a>常见误区</h3><p><strong>常见误区</strong>：导出成功等于格式兼容。图构建可能成功但模型config、算子、dtype或tokenizer不匹配。</p>
+<p><strong>常见误区</strong>：只比较text生成，忽略中间logits。低概率候选不同也可能输出相同前几个token。</p>
+<p><strong>常见误区</strong>：把chat template看作部署脚手架。它改变训练分布和角色边界，应和模型一起版本化。</p>
+<p><strong>初学者停止检查</strong>：能列出checkpoint、config、tokenizer、template、dtype和runtime六类版本；能解释全量forward和KV增量forward差异；能写出一个形状和数值断言。</p>
+<p>公开推理速度和精度报告需要目标硬件、runtime和批次。本文不声称某格式在所有机型上更快。</p>
+<p>完成标准：导出清单哈希完整；reference与candidate logits误差在声明阈值内；生成和KV cache做兼容测试；错版本、错词表或缺模板明确拒绝。</p>
+<h2 id="验收与下一篇"><a href="#验收与下一篇" class="headerlink" title="验收与下一篇"></a>验收与下一篇</h2><p>本篇可执行脚本：pytorch-training-code&#x2F;c24_export_inference.py</p>
+<p><a href="./23-observability.md">上一篇：训练可观测性</a></p>
+<p><a href="./25-data-feedback.md">下一篇：数据回流与持续迭代</a></p>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="reward-container">
+  <div>Buy Me a Coffee</div>
+  <button>
+    赞赏
+  </button>
+  <div class="post-reward">
+      <div>
+        <img src="/images/wechatpayme.png" alt="周淑科 微信">
+        <span>微信</span>
+      </div>
+      <div>
+        <img src="/images/alipayme.jpg" alt="周淑科 支付宝">
+        <span>支付宝</span>
+      </div>
+
+  </div>
+</div>
+
+          
+
+<div class="post-copyright">
+<ul>
+  <li class="post-copyright-author">
+      <strong>本文作者： </strong>周淑科
+  </li>
+  <li class="post-copyright-link">
+      <strong>本文链接：</strong>
+      <a href="https://zhoushuke.github.io/2026/12/13/24-export-inference/" title="PyTorch 模型训练系列 24 — 权重导出与推理验证">https://zhoushuke.github.io/2026/12/13/24-export-inference/</a>
+  </li>
+  <li class="post-copyright-license">
+      <strong>版权声明： </strong>本站所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="noopener" target="_blank"><i class="fab fa-fw fa-creative-commons"></i>BY-NC-SA</a> 许可协议。转载请保留原文作者及链接！
+  </li>
+</ul>
+</div>
+
+          <div class="post-tags">
+              <a href="/tags/AI-Infra-PyTorch-Export-Inference/" rel="tag"># AI-Infra,PyTorch,Export,Inference</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/2026/12/13/23-observability/" rel="prev" title="PyTorch 模型训练系列 23 — 训练可观测性">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 23 — 训练可观测性
+                </a>
+            </div>
+            <div class="post-nav-item">
+                <a href="/2026/12/24/AI-Infra-ACS-IOMMU-Part1-Mechanism/" rel="next" title="PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制">
+                  PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制 <i class="fa fa-angle-right"></i>
+                </a>
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">周淑科</span>
+  </div>
+<div class="wordcount">
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-chart-line"></i>
+    </span>
+      <span>站点总字数：</span>
+    <span title="站点总字数">1.1m</span>
+  </span>
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-coffee"></i>
+    </span>
+      <span>站点阅读时长 &asymp;</span>
+    <span title="站点阅读时长">17:20</span>
+  </span>
+</div>
+<div class="busuanzi-count">
+    <span class="post-meta-item" id="busuanzi_container_site_uv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-user"></i>
+      </span>
+      <span class="site-uv" title="总访客量">
+        <span id="busuanzi_value_site_uv"></span>
+      </span>
+    </span>
+    <span class="post-meta-item" id="busuanzi_container_site_pv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-eye"></i>
+      </span>
+      <span class="site-pv" title="总访问量">
+        <span id="busuanzi_value_site_pv"></span>
+      </span>
+    </span>
+</div>
+  <div class="powered-by">Powered by <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a>
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="back-to-top" role="button" aria-label="返回顶部">
+    <i class="fa fa-arrow-up fa-lg"></i>
+    <span>0%</span>
+  </div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/motion.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/hexo-generator-searchdb/1.4.1/search.js" integrity="sha256-1kfA5uHPf65M5cphT2dvymhkuyHPQp5A53EGZOnOLmc=" crossorigin="anonymous"></script>
+<script src="/js/third-party/search/local-search.js"></script>
+
+
+
+
+
+
+
+  
+  <script async src="https://cn.vercount.one/js"></script>
+
+
+
+
+
+</body>
+</html>

@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: dark)"><meta name="generator" content="Hexo 6.2.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+
+<link rel="stylesheet" href="/css/main.css">
+
+<link rel="stylesheet" href="https://fonts.loli.net/css?family=Lato:300,300italic,400,400italic,700,700italic%7CRoboto+Mono:300,300italic,400,400italic,700,700italic&display=swap&subset=latin,latin-ext">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" integrity="sha256-5eIC48iZUHmSlSUz9XtjRyK2mzQkHScZY1WdMaoz74E=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/3.1.1/animate.min.css" integrity="sha256-PR7ttpcvz8qrF57fur/yAx1qXMFJeJFiA6pSzWi0OIE=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"zhoushuke.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":true,"version":"8.21.1","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"copycode":{"enable":true,"style":"mac"},"fold":{"enable":true,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":false,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":false,"nav":null},"stickytabs":false,"motion":{"enable":true,"async":false,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"prism":false,"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"},"path":"/search.xml","localsearch":{"enable":true,"top_n_per_article":1,"unescape":false,"preload":false}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="本篇目标：把原始语料变成可审计、可去重、可复现且可限额采样的训练数据。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="PyTorch 模型训练系列 05 — 预训练数据管道">
+<meta property="og:url" content="https://zhoushuke.github.io/2026/12/13/05-pretraining-data-pipeline/index.html">
+<meta property="og:site_name" content="Z.S.K.&#39;s Records">
+<meta property="og:description" content="本篇目标：把原始语料变成可审计、可去重、可复现且可限额采样的训练数据。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-13T13:55:00.000Z">
+<meta property="article:modified_time" content="2026-12-13T14:10:20.342Z">
+<meta property="article:author" content="周淑科">
+<meta property="article:tag" content="AI-Infra,PyTorch,LLM-Training">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://zhoushuke.github.io/2026/12/13/05-pretraining-data-pipeline/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":"","permalink":"https://zhoushuke.github.io/2026/12/13/05-pretraining-data-pipeline/","path":"2026/12/13/05-pretraining-data-pipeline/","title":"PyTorch 模型训练系列 05 — 预训练数据管道"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>PyTorch 模型训练系列 05 — 预训练数据管道 | Z.S.K.'s Records</title>
+  
+
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage" class="use-motion">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">Z.S.K.'s Records</p>
+      <i class="logo-line"></i>
+    </a>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+        <i class="fa fa-search fa-fw fa-lg"></i>
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="fa fa-home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/ZSK-Profile.pdf" rel="section"><i class="fa fa-user fa-fw"></i>简历</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="fa fa-tags fa-fw"></i>标签</a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="fa fa-th fa-fw"></i>分类</a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="fa fa-archive fa-fw"></i>归档</a></li><li class="menu-item menu-item-commonweal"><a href="/404.html" rel="section"><i class="fa fa-heartbeat fa-fw"></i>公益 404</a></li>
+      <li class="menu-item menu-item-search">
+        <a role="button" class="popup-trigger"><i class="fa fa-search fa-fw"></i>搜索
+        </a>
+      </li>
+  </ul>
+</nav>
+
+
+
+  <div class="search-pop-overlay">
+    <div class="popup search-popup">
+      <div class="search-header">
+        <span class="search-icon">
+          <i class="fa fa-search"></i>
+        </span>
+        <div class="search-input-container">
+          <input autocomplete="off" autocapitalize="off" maxlength="80"
+                placeholder="搜索..." spellcheck="false"
+                type="search" class="search-input">
+        </div>
+        <span class="popup-btn-close" role="button">
+          <i class="fa fa-times-circle"></i>
+        </span>
+      </div>
+      <div class="search-result-container">
+        <div class="search-result-icon">
+          <i class="fa fa-spinner fa-pulse fa-5x"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%A6%82%E5%BF%B5%E6%A6%82%E8%A7%88%EF%BC%9A%E5%89%8D%E7%BD%AE%E4%B8%8E%E8%BE%B9%E7%95%8C"><span class="nav-number">1.</span> <span class="nav-text">概念概览：前置与边界</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%9C%80%E5%B0%8F%E6%9C%BA%E5%88%B6%EF%BC%9A%E5%85%AC%E5%BC%8F%E4%B8%8E%E7%8A%B6%E6%80%81%E6%B5%81"><span class="nav-number">2.</span> <span class="nav-text">最小机制：公式与状态流</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E7%8E%B0%EF%BC%9A%E5%8F%AF%E8%BF%90%E8%A1%8C-toy"><span class="nav-number">3.</span> <span class="nav-text">实现：可运行 toy</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E9%AA%8C%E3%80%81%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5%E4%B8%8E%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.</span> <span class="nav-text">实验、失败注入与常见误区</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E6%AD%A3%E5%B8%B8%E5%AE%9E%E9%AA%8C"><span class="nav-number">4.1.</span> <span class="nav-text">正常实验</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5"><span class="nav-number">4.2.</span> <span class="nav-text">失败注入</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.3.</span> <span class="nav-text">常见误区</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%AA%8C%E6%94%B6%E4%B8%8E%E4%B8%8B%E4%B8%80%E7%AF%87"><span class="nav-number">5.</span> <span class="nav-text">验收与下一篇</span></a></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+    <img class="site-author-image" itemprop="image" alt="周淑科"
+      src="/images/avatar.gif">
+  <p class="site-author-name" itemprop="name">周淑科</p>
+  <div class="site-description" itemprop="description">Better Later Than Never</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">32</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="cc-license animated" itemprop="license">
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" class="cc-opacity" rel="noopener" target="_blank"><img src="https://cdnjs.cloudflare.com/ajax/libs/creativecommons-vocabulary/2020.11.3/assets/license_badges/small/by_nc_sa.svg" alt="Creative Commons"></a>
+  </div>
+
+        </div>
+      </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://zhoushuke.github.io/2026/12/13/05-pretraining-data-pipeline/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="周淑科">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="Z.S.K.'s Records">
+      <meta itemprop="description" content="Better Later Than Never">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="PyTorch 模型训练系列 05 — 预训练数据管道 | Z.S.K.'s Records">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          PyTorch 模型训练系列 05 — 预训练数据管道
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+
+      <time title="创建时间：2026-12-13 21:55:00" itemprop="dateCreated datePublished" datetime="2026-12-13T21:55:00+08:00">2026-12-13</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/AI-Infra/" itemprop="url" rel="index"><span itemprop="name">AI-Infra</span></a>
+        </span>
+    </span>
+
+  
+    <span class="post-meta-item" title="阅读次数" id="busuanzi_container_page_pv">
+      <span class="post-meta-item-icon">
+        <i class="far fa-eye"></i>
+      </span>
+      <span class="post-meta-item-text">阅读次数：</span>
+      <span id="busuanzi_value_page_pv"></span>
+    </span>
+    <span class="post-meta-break"></span>
+    <span class="post-meta-item" title="本文字数">
+      <span class="post-meta-item-icon">
+        <i class="far fa-file-word"></i>
+      </span>
+      <span class="post-meta-item-text">本文字数：</span>
+      <span>3.2k</span>
+    </span>
+    <span class="post-meta-item" title="阅读时长">
+      <span class="post-meta-item-icon">
+        <i class="far fa-clock"></i>
+      </span>
+      <span class="post-meta-item-text">阅读时长 &asymp;</span>
+      <span>3 分钟</span>
+    </span>
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>本篇目标：把原始语料变成可审计、可去重、可复现且可限额采样的训练数据。</p>
+</blockquote>
+<span id="more"></span>
+
+<h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：理解 tokenizer 把文本变成 token id，并了解 Dataset&#x2F;DataLoader 返回 batch。</p>
+<p>预训练数据管道的输出不是一份“干净文本”，而是一个带分片所有权、采样权重、版本哈希和 holdout 约束的训练快照。它至少回答：每条数据来自哪里、经过哪些规则、是否进入训练或评测、每个 shard 由谁消费。</p>
+<p>本篇用 CPU toy 说明从原始记录到 batch 的状态变化；真实分布式读取、压缩语料和对象存储吞吐需要对应环境。</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>设一条文档经过 tokenizer 后得到 $n$ 个 token。模型输入长度为 $L$，一个 packed batch 的序列数近似为：</p>
+<p>$$<br>N_{\text{seq}}&#x3D;\left\lfloor \frac{\sum_i n_i}{L} \right\rfloor<br>$$</p>
+<p>实际实现还要处理 padding、special token、截断和 attention mask。若保持长度 <code>L</code>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">raw records [doc A, doc B, doc C]</span><br><span class="line">  -&gt; normalize/filter/dedup</span><br><span class="line">  -&gt; tokenize: [3, 7, 5] ids</span><br><span class="line">  -&gt; document boundary</span><br><span class="line">  -&gt; pack: [15] -&gt; [seq0=0:8, seq1=8:15]</span><br><span class="line">  -&gt; local batch: [B, L]</span><br><span class="line">  -&gt; loss mask / position ids</span><br></pre></td></tr></table></figure>
+
+<p>packing 把短文档拼成固定长度，能降低 padding浪费，但要正确设置 EOS、文档边界和因果 attention。多文档共用一个序列时，不能让前文 token 在 attention 上参与后文。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">dataset snapshot</span><br><span class="line">  source A / shard 0000..0007</span><br><span class="line">  source B / shard 0000..0003</span><br><span class="line"></span><br><span class="line">world size=4</span><br><span class="line">rank0 -&gt; source shards 0,4; rank1 -&gt; 1,5</span><br><span class="line">rank2 -&gt; 2,6; rank3 -&gt; 3,7</span><br><span class="line"></span><br><span class="line">每个 rank 维护独立 cursor</span><br><span class="line">每个 step 聚合本 rank 的 DataLoader batch</span><br></pre></td></tr></table></figure>
+
+<p>分片所有权指明每条数据由哪个 rank 读取；跨 rank 重复读取或每 rank 各自重新 shuffle 都会破坏全局 batch 的可复现性。简单方案是先生成确定的全局索引流，再按 rank 切分连续区间。</p>
+<p>混合采样可以写成域权重与可用量的乘积：</p>
+<p>$$<br>p_d&#x3D;\frac{w_d,c_d^\tau}{\sum_j w_j,c_j^\tau}<br>$$</p>
+<p>$w_d$ 是目标权重，$c_d$ 是域容量，$\tau$ 是温度。$\tau&#x3D;1$ 接近按容量采样；更小的 $\tau$ 会放大稀有域权重。公式只用于明确决策，不代表某个公开模型的默认设置。</p>
+<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> hashlib</span><br><span class="line"></span><br><span class="line">docs = [<span class="string">&quot;hello pytorch&quot;</span>, <span class="string">&quot;tiny training&quot;</span>, <span class="string">&quot;hello pytorch&quot;</span>, <span class="string">&quot;packed batch&quot;</span>]</span><br><span class="line">records = []</span><br><span class="line">seen = <span class="built_in">set</span>()</span><br><span class="line"><span class="keyword">for</span> doc <span class="keyword">in</span> docs:</span><br><span class="line">    text = <span class="string">&quot; &quot;</span>.join(doc.lower().split())</span><br><span class="line">    key = hashlib.sha1(text.encode()).hexdigest()</span><br><span class="line">    <span class="keyword">if</span> key <span class="keyword">in</span> seen:</span><br><span class="line">        <span class="keyword">continue</span></span><br><span class="line">    seen.add(key)</span><br><span class="line">    records.append(&#123;<span class="string">&quot;text&quot;</span>: text, <span class="string">&quot;sha1&quot;</span>: key&#125;)</span><br><span class="line"></span><br><span class="line"><span class="comment"># Toy tokenizer：每个词作为一个整数状态</span></span><br><span class="line">ids = [<span class="built_in">abs</span>(<span class="built_in">hash</span>(w)) % <span class="number">100</span> <span class="keyword">for</span> r <span class="keyword">in</span> records <span class="keyword">for</span> w <span class="keyword">in</span> r[<span class="string">&quot;text&quot;</span>].split()]</span><br><span class="line">length = <span class="number">5</span></span><br><span class="line">sequences = [ids[i:i+length] <span class="keyword">for</span> i <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">0</span>, <span class="built_in">len</span>(ids), length)]</span><br><span class="line">world_size = <span class="number">2</span></span><br><span class="line">owned = &#123;rank: sequences[rank::world_size] <span class="keyword">for</span> rank <span class="keyword">in</span> <span class="built_in">range</span>(world_size)&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(records) == <span class="number">3</span></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">sum</span>(<span class="built_in">len</span>(v) <span class="keyword">for</span> v <span class="keyword">in</span> owned.values()) == <span class="built_in">len</span>(sequences)</span><br><span class="line"><span class="built_in">print</span>(&#123;<span class="string">&quot;documents&quot;</span>: <span class="built_in">len</span>(records), <span class="string">&quot;packed_tokens&quot;</span>: <span class="built_in">len</span>(ids)&#125;)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;rank_shards&quot;</span>, owned)</span><br></pre></td></tr></table></figure>
+
+<p>真实程序不应使用 Python <code>hash()</code> 作为稳定 token；应保存固定词表和确定性 BPE。更重要的是 manifest 中保存源快照、许可证、过滤规则、exact&#x2F;near-dedup 参数、token 数和 holdout 指纹。</p>
+<h2 id="实验、失败注入与常见误区"><a href="#实验、失败注入与常见误区" class="headerlink" title="实验、失败注入与常见误区"></a>实验、失败注入与常见误区</h2><h3 id="正常实验"><a href="#正常实验" class="headerlink" title="正常实验"></a>正常实验</h3><p>固定一份小语料和随机种子，分别记录输入行数、过滤行数、exact重复、near重复、保留 token、各域采样量和训练&#x2F;holdout交集。至少实现一次可以复现的重建：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">python build_data.py --manifest snapshot.json --seed 123</span><br><span class="line">python build_data.py --manifest snapshot.json --seed 123</span><br><span class="line"><span class="built_in">sha256sum</span> train-*.bin</span><br></pre></td></tr></table></figure>
+
+<p>预期重建后各 shard 内容哈希相同。数据 wait 的诊断来自首个训练 batch 的等待时间：磁盘解压、反序列化或随机采样若超过计算时间，GPU 就会空等。</p>
+<h3 id="失败注入"><a href="#失败注入" class="headerlink" title="失败注入"></a>失败注入</h3><p>失效注入：故意把 holdout 文档复制一份进入训练流，并运行文档级相交检测；它必须被明确拒绝。另一项注入是让 rank0 读取全部 shard，观察全局重复：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">global_seen = <span class="built_in">set</span>()</span><br><span class="line"><span class="keyword">for</span> rank, shard_rows <span class="keyword">in</span> owned.items():</span><br><span class="line">    <span class="keyword">for</span> row <span class="keyword">in</span> shard_rows:</span><br><span class="line">        key = <span class="built_in">tuple</span>(row)</span><br><span class="line">        <span class="keyword">assert</span> key <span class="keyword">not</span> <span class="keyword">in</span> global_seen</span><br><span class="line">        global_seen.add(key)</span><br></pre></td></tr></table></figure>
+
+<p>真实去重注入还应测试打乱大小写、标点或模板头尾。若 near-dedup 阈值只有口头描述，没有固定 tokenizer、归一化和相似度参数，不能称为可复现去重。</p>
+<h3 id="常见误区"><a href="#常见误区" class="headerlink" title="常见误区"></a>常见误区</h3><p><strong>常见误区</strong>：只做 exact-dedup 就认为没有近重复；只做行级去重却漏掉文档级重复。</p>
+<p><strong>常见误区</strong>：把 DataLoader 启动成功等同于数据管道正确；真正的状态包括过滤原因、版本、cursor 和 shard ownership。</p>
+<p><strong>常见误区</strong>：没有 holdout 就通过 train loss 判断泛化。holdout 可能来自同一源快照，即使没有完全相同行，仍可能泄漏。</p>
+<p><strong>初学者停止检查</strong>：能画出源数据到 batch 的状态变化；能解释 <code>rank/shard/cursor/packing/holdout</code> 五个字段；能用一个断言证明没有训练-评测文档交集。</p>
+<p>公开生产指标应明确来源和口径。本文只使用 toy 或已知工程模式，不声明任何公司实际采用了某一具体权重或近重复算法。</p>
+<p>完成标准：同一 manifest 重建后 shard 哈希一致；训练和 holdout 无文档级交集；packing 不跨语义边界；每个 rank 只消费已声明分片；失败注入能触发拒绝而不是静默继续。</p>
+<h2 id="验收与下一篇"><a href="#验收与下一篇" class="headerlink" title="验收与下一篇"></a>验收与下一篇</h2><p>本篇可执行脚本：pytorch-training-code&#x2F;c05_pretraining_data_pipeline.py</p>
+<p><a href="./04-recoverable-training-loop.md">上一篇：最小可恢复训练循环</a></p>
+<p><a href="./06-high-throughput-dataloader.md">下一篇：高吞吐数据迭代器</a></p>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="reward-container">
+  <div>Buy Me a Coffee</div>
+  <button>
+    赞赏
+  </button>
+  <div class="post-reward">
+      <div>
+        <img src="/images/wechatpayme.png" alt="周淑科 微信">
+        <span>微信</span>
+      </div>
+      <div>
+        <img src="/images/alipayme.jpg" alt="周淑科 支付宝">
+        <span>支付宝</span>
+      </div>
+
+  </div>
+</div>
+
+          
+
+<div class="post-copyright">
+<ul>
+  <li class="post-copyright-author">
+      <strong>本文作者： </strong>周淑科
+  </li>
+  <li class="post-copyright-link">
+      <strong>本文链接：</strong>
+      <a href="https://zhoushuke.github.io/2026/12/13/05-pretraining-data-pipeline/" title="PyTorch 模型训练系列 05 — 预训练数据管道">https://zhoushuke.github.io/2026/12/13/05-pretraining-data-pipeline/</a>
+  </li>
+  <li class="post-copyright-license">
+      <strong>版权声明： </strong>本站所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="noopener" target="_blank"><i class="fab fa-fw fa-creative-commons"></i>BY-NC-SA</a> 许可协议。转载请保留原文作者及链接！
+  </li>
+</ul>
+</div>
+
+          <div class="post-tags">
+              <a href="/tags/AI-Infra-PyTorch-LLM-Training/" rel="tag"># AI-Infra,PyTorch,LLM-Training</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/2026/12/13/11-fsdp-zero/" rel="prev" title="PyTorch 模型训练系列 11 — FSDP/ZeRO 显存切分">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 11 — FSDP/ZeRO 显存切分
+                </a>
+            </div>
+            <div class="post-nav-item">
+                <a href="/2026/12/13/20-dpo/" rel="next" title="PyTorch 模型训练系列 20 — Direct Preference Optimization（DPO）">
+                  PyTorch 模型训练系列 20 — Direct Preference Optimization（DPO） <i class="fa fa-angle-right"></i>
+                </a>
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">周淑科</span>
+  </div>
+<div class="wordcount">
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-chart-line"></i>
+    </span>
+      <span>站点总字数：</span>
+    <span title="站点总字数">1.1m</span>
+  </span>
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-coffee"></i>
+    </span>
+      <span>站点阅读时长 &asymp;</span>
+    <span title="站点阅读时长">17:20</span>
+  </span>
+</div>
+<div class="busuanzi-count">
+    <span class="post-meta-item" id="busuanzi_container_site_uv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-user"></i>
+      </span>
+      <span class="site-uv" title="总访客量">
+        <span id="busuanzi_value_site_uv"></span>
+      </span>
+    </span>
+    <span class="post-meta-item" id="busuanzi_container_site_pv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-eye"></i>
+      </span>
+      <span class="site-pv" title="总访问量">
+        <span id="busuanzi_value_site_pv"></span>
+      </span>
+    </span>
+</div>
+  <div class="powered-by">Powered by <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a>
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="back-to-top" role="button" aria-label="返回顶部">
+    <i class="fa fa-arrow-up fa-lg"></i>
+    <span>0%</span>
+  </div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/motion.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/hexo-generator-searchdb/1.4.1/search.js" integrity="sha256-1kfA5uHPf65M5cphT2dvymhkuyHPQp5A53EGZOnOLmc=" crossorigin="anonymous"></script>
+<script src="/js/third-party/search/local-search.js"></script>
+
+
+
+
+
+
+
+  
+  <script async src="https://cn.vercount.one/js"></script>
+
+
+
+
+
+</body>
+</html>

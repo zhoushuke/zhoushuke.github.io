@@ -1,0 +1,923 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: dark)"><meta name="generator" content="Hexo 6.2.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+
+<link rel="stylesheet" href="/css/main.css">
+
+<link rel="stylesheet" href="https://fonts.loli.net/css?family=Lato:300,300italic,400,400italic,700,700italic%7CRoboto+Mono:300,300italic,400,400italic,700,700italic&display=swap&subset=latin,latin-ext">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" integrity="sha256-5eIC48iZUHmSlSUz9XtjRyK2mzQkHScZY1WdMaoz74E=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/3.1.1/animate.min.css" integrity="sha256-PR7ttpcvz8qrF57fur/yAx1qXMFJeJFiA6pSzWi0OIE=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"zhoushuke.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":true,"version":"8.21.1","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"copycode":{"enable":true,"style":"mac"},"fold":{"enable":true,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":false,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":false,"nav":null},"stickytabs":false,"motion":{"enable":true,"async":false,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"prism":false,"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"},"path":"/search.xml","localsearch":{"enable":true,"top_n_per_article":1,"unescape":false,"preload":false}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="系列第二篇：《ACS &#x2F; IOMMU 排查手册：从 lspci 到 nccl-tests 的定位与修复》 本文只讲为什么：为什么 8 卡机器 nvidia-smi topo -m 显示 PIX，NCCL_DEBUG&#x3D;INFO 却出现 via shared memory，nccl-tests 的 busbw 掉一半。具体命令、实验矩阵、修复步骤全部在第二篇。 所有性能数字标注为 参考值，">
+<meta property="og:type" content="article">
+<meta property="og:title" content="PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制">
+<meta property="og:url" content="https://zhoushuke.github.io/2026/12/24/AI-Infra-ACS-IOMMU-Part1-Mechanism/index.html">
+<meta property="og:site_name" content="Z.S.K.&#39;s Records">
+<meta property="og:description" content="系列第二篇：《ACS &#x2F; IOMMU 排查手册：从 lspci 到 nccl-tests 的定位与修复》 本文只讲为什么：为什么 8 卡机器 nvidia-smi topo -m 显示 PIX，NCCL_DEBUG&#x3D;INFO 却出现 via shared memory，nccl-tests 的 busbw 掉一半。具体命令、实验矩阵、修复步骤全部在第二篇。 所有性能数字标注为 参考值，">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-24T01:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T04:49:11.957Z">
+<meta property="article:author" content="周淑科">
+<meta property="article:tag" content="AI-Infra">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://zhoushuke.github.io/2026/12/24/AI-Infra-ACS-IOMMU-Part1-Mechanism/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":"","permalink":"https://zhoushuke.github.io/2026/12/24/AI-Infra-ACS-IOMMU-Part1-Mechanism/","path":"2026/12/24/AI-Infra-ACS-IOMMU-Part1-Mechanism/","title":"PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制 | Z.S.K.'s Records</title>
+  
+
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage" class="use-motion">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">Z.S.K.'s Records</p>
+      <i class="logo-line"></i>
+    </a>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+        <i class="fa fa-search fa-fw fa-lg"></i>
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="fa fa-home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/ZSK-Profile.pdf" rel="section"><i class="fa fa-user fa-fw"></i>简历</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="fa fa-tags fa-fw"></i>标签</a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="fa fa-th fa-fw"></i>分类</a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="fa fa-archive fa-fw"></i>归档</a></li><li class="menu-item menu-item-commonweal"><a href="/404.html" rel="section"><i class="fa fa-heartbeat fa-fw"></i>公益 404</a></li>
+      <li class="menu-item menu-item-search">
+        <a role="button" class="popup-trigger"><i class="fa fa-search fa-fw"></i>搜索
+        </a>
+      </li>
+  </ul>
+</nav>
+
+
+
+  <div class="search-pop-overlay">
+    <div class="popup search-popup">
+      <div class="search-header">
+        <span class="search-icon">
+          <i class="fa fa-search"></i>
+        </span>
+        <div class="search-input-container">
+          <input autocomplete="off" autocapitalize="off" maxlength="80"
+                placeholder="搜索..." spellcheck="false"
+                type="search" class="search-input">
+        </div>
+        <span class="popup-btn-close" role="button">
+          <i class="fa fa-times-circle"></i>
+        </span>
+      </div>
+      <div class="search-result-container">
+        <div class="search-result-icon">
+          <i class="fa fa-spinner fa-pulse fa-5x"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#0-%E5%BC%80%E7%AF%87%EF%BC%9A%E4%B8%80%E4%B8%AA%E8%87%AA%E7%9B%B8%E7%9F%9B%E7%9B%BE%E7%9A%84%E7%8E%B0%E8%B1%A1"><span class="nav-number">1.</span> <span class="nav-text">0. 开篇：一个自相矛盾的现象</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%85%88%E6%8E%92%E9%99%A4-NVLink%EF%BC%9A%E4%B8%8D%E6%98%AF%E6%89%80%E6%9C%89%E2%80%9C%E5%B8%A6%E5%AE%BD%E4%BD%8E%E2%80%9D%E9%83%BD%E8%B7%9F-ACS-%E6%9C%89%E5%85%B3"><span class="nav-number">2.</span> <span class="nav-text">1. 先排除 NVLink：不是所有“带宽低”都跟 ACS 有关</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-PCIe-%E6%8B%93%E6%89%91%EF%BC%9APIX-PXB-PHB-SYS-%E5%88%B0%E5%BA%95%E8%AF%B4%E4%BA%86%E4%BB%80%E4%B9%88"><span class="nav-number">3.</span> <span class="nav-text">2. PCIe 拓扑：PIX &#x2F; PXB &#x2F; PHB &#x2F; SYS 到底说了什么</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E5%AE%98%E6%96%B9%E5%9B%BE%E4%BE%8B%EF%BC%88%E6%AD%BB%E8%AE%B0%E8%BF%99%E5%9B%9B%E4%B8%AA%EF%BC%89"><span class="nav-number">3.1.</span> <span class="nav-text">2.1 官方图例（死记这四个）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-%E7%AC%A6%E5%8F%B7%E4%B8%8E%E7%89%A9%E7%90%86%E8%B7%AF%E5%BE%84%E7%9A%84%E5%AF%B9%E5%BA%94%E8%A1%A8"><span class="nav-number">3.2.</span> <span class="nav-text">2.2 符号与物理路径的对应表</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-%E5%85%B8%E5%9E%8B%E7%9A%84%E4%B8%89%E7%A7%8D%E6%9C%8D%E5%8A%A1%E5%99%A8%E6%8B%93%E6%89%91"><span class="nav-number">3.3.</span> <span class="nav-text">2.3 典型的三种服务器拓扑</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-4-%E4%B8%BA%E4%BB%80%E4%B9%88%E2%80%9CPIX-%E4%BD%86%E5%AE%9E%E9%99%85%E6%B2%A1%E8%B5%B0%E5%86%85%E9%83%A8%E2%80%9D%E8%BF%99%E4%BB%B6%E4%BA%8B%E5%BE%88%E9%9A%BE%E5%8F%91%E7%8E%B0"><span class="nav-number">3.4.</span> <span class="nav-text">2.4 为什么“PIX 但实际没走内部”这件事很难发现</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-ACS%EF%BC%9A7-%E4%B8%AA%E5%AD%90%E5%8A%9F%E8%83%BD%E9%87%8C%E5%93%AA%E4%B8%80%E4%B8%AA%E6%98%AF%E8%87%B4%E5%91%BD%E7%9A%84"><span class="nav-number">4.</span> <span class="nav-text">3. ACS：7 个子功能里哪一个是致命的</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#3-1-ACS-%E5%9C%A8-PCIe-%E9%85%8D%E7%BD%AE%E7%A9%BA%E9%97%B4%E7%9A%84%E4%BD%8D%E7%BD%AE"><span class="nav-number">4.1.</span> <span class="nav-text">3.1 ACS 在 PCIe 配置空间的位置</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-2-%E4%B8%83%E4%B8%AA-ACS-%E5%AD%90%E5%8A%9F%E8%83%BD%E9%80%90%E6%9D%A1"><span class="nav-number">4.2.</span> <span class="nav-text">3.2 七个 ACS 子功能逐条</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-3-%E9%87%8D%E5%AE%9A%E5%90%91%E5%A6%82%E4%BD%95%E6%94%B9%E5%8F%98%E8%B7%AF%E7%94%B1%EF%BC%88%E4%B8%80%E5%BC%A0%E5%9B%BE%E8%AF%B4%E6%B8%85%EF%BC%89"><span class="nav-number">4.3.</span> <span class="nav-text">3.3 重定向如何改变路由（一张图说清）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-4-%E4%B8%BA%E4%BB%80%E4%B9%88-BIOS-%E9%BB%98%E8%AE%A4%E6%8A%8A%E5%AE%83%E5%BC%80%E7%9D%80"><span class="nav-number">4.4.</span> <span class="nav-text">3.4 为什么 BIOS 默认把它开着</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-5-%E5%90%84%E5%8E%82%E5%95%86-BIOS-%E9%87%8C%E5%AE%83%E5%8F%AB%E4%BB%80%E4%B9%88"><span class="nav-number">4.5.</span> <span class="nav-text">3.5 各厂商 BIOS 里它叫什么</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-IOMMU%EF%BC%9A%E7%BF%BB%E8%AF%91%E5%BC%80%E9%94%80%E4%BB%8E%E5%93%AA%E6%9D%A5"><span class="nav-number">5.</span> <span class="nav-text">4. IOMMU：翻译开销从哪来</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-IOMMU-%E5%9C%A8-DMA-%E8%B7%AF%E5%BE%84%E4%B8%8A%E7%9A%84%E4%BD%8D%E7%BD%AE"><span class="nav-number">5.1.</span> <span class="nav-text">4.1 IOMMU 在 DMA 路径上的位置</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E4%B8%89%E7%A7%8D%E8%BF%90%E8%A1%8C%E6%A8%A1%E5%BC%8F%EF%BC%88%E8%BF%99%E6%98%AF%E5%85%A8%E6%96%87%E6%9C%80%E5%AE%B9%E6%98%93%E6%B7%B7%E6%B7%86%E7%9A%84%E5%9C%B0%E6%96%B9%EF%BC%89"><span class="nav-number">5.2.</span> <span class="nav-text">4.2 三种运行模式（这是全文最容易混淆的地方）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-3-%E7%BF%BB%E8%AF%91%E5%BC%80%E9%94%80%E7%9A%84%E5%9B%9B%E4%B8%AA%E6%9D%A5%E6%BA%90"><span class="nav-number">5.3.</span> <span class="nav-text">4.3 翻译开销的四个来源</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-4-ATS%EF%BC%9A%E8%AE%BE%E5%A4%87%E7%AB%AF%E7%9A%84%E7%BF%BB%E8%AF%91%E7%BC%93%E5%AD%98"><span class="nav-number">5.4.</span> <span class="nav-text">4.4 ATS：设备端的翻译缓存</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-5-IOMMU-%E4%B8%8E-ACS-%E7%9A%84%E8%80%A6%E5%90%88%EF%BC%88%E6%9C%AC%E6%96%87%E6%9C%80%E9%87%8D%E8%A6%81%E7%9A%84%E4%B8%80%E5%BC%A0%E5%9B%BE%EF%BC%89"><span class="nav-number">5.5.</span> <span class="nav-text">4.5 IOMMU 与 ACS 的耦合（本文最重要的一张图）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-6-%E5%B8%B8%E8%A7%81%E5%86%85%E6%A0%B8%E5%8F%82%E6%95%B0%E9%80%9F%E6%9F%A5"><span class="nav-number">5.6.</span> <span class="nav-text">4.6 常见内核参数速查</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-NCCL-%E5%A6%82%E4%BD%95%E9%80%89%E6%8B%A9%E9%80%9A%E4%BF%A1%E8%B7%AF%E5%BE%84"><span class="nav-number">6.</span> <span class="nav-text">5. NCCL 如何选择通信路径</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#5-1-NCCL-%E7%9A%84%E8%B7%AF%E5%BE%84%E5%86%B3%E7%AD%96%E9%93%BE"><span class="nav-number">6.1.</span> <span class="nav-text">5.1 NCCL 的路径决策链</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-2-NCCL-DEBUG-INFO-%E9%87%8C%E8%A6%81%E7%9C%8B%E7%9A%84%E9%82%A3%E5%87%A0%E8%A1%8C"><span class="nav-number">6.2.</span> <span class="nav-text">5.2 NCCL_DEBUG&#x3D;INFO 里要看的那几行</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-3-NCCL-%E7%9B%B8%E5%85%B3%E7%8E%AF%E5%A2%83%E5%8F%98%E9%87%8F%EF%BC%88%E4%B8%8E%E6%9C%AC%E6%96%87%E7%9B%B8%E5%85%B3%E7%9A%84%E9%82%A3%E5%87%A0%E4%B8%AA%EF%BC%89"><span class="nav-number">6.3.</span> <span class="nav-text">5.3 NCCL 相关环境变量（与本文相关的那几个）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-4-PIX-%E7%9A%84%E4%B8%A4%E7%A7%8D%E5%8F%AF%E8%83%BD%EF%BC%88%E6%9C%AC%E6%96%87%E6%9C%80%E9%87%8D%E8%A6%81%E7%9A%84%E8%AE%A4%E7%9F%A5%EF%BC%89"><span class="nav-number">6.4.</span> <span class="nav-text">5.4 PIX 的两种可能（本文最重要的认知）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-5-%E5%85%B3%E4%BA%8E-algbw-%E4%B8%8E-busbw%EF%BC%88%E6%9C%BA%E5%88%B6%E7%AF%87%E5%8F%AA%E8%AE%B2%E6%A6%82%E5%BF%B5%EF%BC%8C%E5%AE%9E%E8%B7%B5%E7%AF%87%E7%BB%99%E5%85%AC%E5%BC%8F%EF%BC%89"><span class="nav-number">6.5.</span> <span class="nav-text">5.5 关于 algbw 与 busbw（机制篇只讲概念，实践篇给公式）</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E4%B8%80%E5%BC%A0%E6%80%BB%E5%9B%BE%EF%BC%9A%E4%BB%8E-BIOS-%E5%88%B0-busbw-%E7%9A%84%E5%AE%8C%E6%95%B4%E5%9B%A0%E6%9E%9C%E9%93%BE"><span class="nav-number">7.</span> <span class="nav-text">6. 一张总图：从 BIOS 到 busbw 的完整因果链</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E4%B8%89%E4%B8%AA%E5%B8%B8%E8%A7%81%E8%AF%AF%E8%AF%8A%EF%BC%88%E4%BB%A5%E5%8F%8A%E6%AD%A3%E7%A1%AE%E8%AF%B4%E6%B3%95%EF%BC%89"><span class="nav-number">8.</span> <span class="nav-text">7. 三个常见误诊（以及正确说法）</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E8%AF%AF%E8%AF%8A-1%EF%BC%9A%E2%80%9Cnvidia-smi-topo-m-%E6%98%BE%E7%A4%BA-PIX%EF%BC%8C%E6%89%80%E4%BB%A5-P2P-%E8%82%AF%E5%AE%9A%E8%B5%B0-switch%E2%80%9D"><span class="nav-number">8.1.</span> <span class="nav-text">误诊 1：“nvidia-smi topo -m 显示 PIX，所以 P2P 肯定走 switch”</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E8%AF%AF%E8%AF%8A-2%EF%BC%9A%E2%80%9C%E5%B8%A6%E5%AE%BD%E4%BD%8E%EF%BC%8C%E6%8A%8A-IOMMU-%E5%85%B3%E4%BA%86%E5%B0%B1%E8%A1%8C%E2%80%9D"><span class="nav-number">8.2.</span> <span class="nav-text">误诊 2：“带宽低，把 IOMMU 关了就行”</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E8%AF%AF%E8%AF%8A-3%EF%BC%9A%E2%80%9CNCCL-P2P-DISABLE-1-%E8%83%BD%E5%8A%A0%E9%80%9F%EF%BC%8C%E9%82%A3%E5%B0%B1%E4%B8%80%E7%9B%B4%E7%A6%81%E7%94%A8-P2P%E2%80%9D"><span class="nav-number">8.3.</span> <span class="nav-text">误诊 3：“NCCL_P2P_DISABLE&#x3D;1 能加速，那就一直禁用 P2P”</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E5%B0%8F%E7%BB%93"><span class="nav-number">9.</span> <span class="nav-text">8. 小结</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E4%B8%8B%E4%B8%80%E7%AF%87"><span class="nav-number">10.</span> <span class="nav-text">9. 下一篇</span></a></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+    <img class="site-author-image" itemprop="image" alt="周淑科"
+      src="/images/avatar.gif">
+  <p class="site-author-name" itemprop="name">周淑科</p>
+  <div class="site-description" itemprop="description">Better Later Than Never</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">32</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="cc-license animated" itemprop="license">
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" class="cc-opacity" rel="noopener" target="_blank"><img src="https://cdnjs.cloudflare.com/ajax/libs/creativecommons-vocabulary/2020.11.3/assets/license_badges/small/by_nc_sa.svg" alt="Creative Commons"></a>
+  </div>
+
+        </div>
+      </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://zhoushuke.github.io/2026/12/24/AI-Infra-ACS-IOMMU-Part1-Mechanism/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="周淑科">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="Z.S.K.'s Records">
+      <meta itemprop="description" content="Better Later Than Never">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制 | Z.S.K.'s Records">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+
+      <time title="创建时间：2026-12-24 09:00:00" itemprop="dateCreated datePublished" datetime="2026-12-24T09:00:00+08:00">2026-12-24</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/AI-Infra/" itemprop="url" rel="index"><span itemprop="name">AI-Infra</span></a>
+        </span>
+    </span>
+
+  
+    <span class="post-meta-item" title="阅读次数" id="busuanzi_container_page_pv">
+      <span class="post-meta-item-icon">
+        <i class="far fa-eye"></i>
+      </span>
+      <span class="post-meta-item-text">阅读次数：</span>
+      <span id="busuanzi_value_page_pv"></span>
+    </span>
+    <span class="post-meta-break"></span>
+    <span class="post-meta-item" title="本文字数">
+      <span class="post-meta-item-icon">
+        <i class="far fa-file-word"></i>
+      </span>
+      <span class="post-meta-item-text">本文字数：</span>
+      <span>12k</span>
+    </span>
+    <span class="post-meta-item" title="阅读时长">
+      <span class="post-meta-item-icon">
+        <i class="far fa-clock"></i>
+      </span>
+      <span class="post-meta-item-text">阅读时长 &asymp;</span>
+      <span>11 分钟</span>
+    </span>
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p><strong>系列第二篇</strong>：<a target="_blank" rel="noopener" href="https://izsk.me/2026/12/24/AI-Infra-ACS-IOMMU-Part2-Practice/">《ACS &#x2F; IOMMU 排查手册：从 lspci 到 nccl-tests 的定位与修复》</a></p>
+<p>本文只讲<strong>为什么</strong>：为什么 8 卡机器 <code>nvidia-smi topo -m</code> 显示 <code>PIX</code>，<br><code>NCCL_DEBUG=INFO</code> 却出现 <code>via shared memory</code>，<code>nccl-tests</code> 的 busbw 掉一半。<br>具体命令、实验矩阵、修复步骤全部在第二篇。</p>
+<p>所有性能数字标注为 <strong>参考值</strong>，量级来自 PCIe Gen4&#x2F;Gen5 的链路理论值与社区实测，<br><strong>必须由你在自己的机器上实测校准</strong>。</p>
+</blockquote>
+<hr>
+<span id="more"></span>
+
+<h2 id="0-开篇：一个自相矛盾的现象"><a href="#0-开篇：一个自相矛盾的现象" class="headerlink" title="0. 开篇：一个自相矛盾的现象"></a>0. 开篇：一个自相矛盾的现象</h2><p>先看一组真实会遇到的现场，这也是整篇文章要解释的对象。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"># 8 卡 PCIe Gen4 x16 的服务器（无 NVLink），单机 all_reduce</span><br><span class="line"></span><br><span class="line">$ nvidia-smi topo -m</span><br><span class="line">        GPU0  GPU1  GPU2  GPU3  ...</span><br><span class="line">GPU0     X    PIX   PXB   PXB  ...</span><br><span class="line">GPU1    PIX    X    PXB   PXB  ...</span><br><span class="line"></span><br><span class="line"># 物理拓扑：两块 PCIe switch，每块下面挂 4 张卡</span><br></pre></td></tr></table></figure>
+
+<p>按 <code>nvidia-smi</code> 的图例，<code>PIX</code> &#x3D; “through at most a single PCIe bridge”，<br><code>PXB</code> &#x3D; “through multiple PCIe bridges (without traversing the PCIe Host Bridge)”。<br><strong>看起来 P2P 完全可以在 switch 内部转发，不碰 CPU。</strong></p>
+<p>但一跑 NCCL：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">$ NCCL_DEBUG=INFO ./all_reduce_perf -b 1G -e 1G -f 2 -g 8</span><br><span class="line">...</span><br><span class="line">NCCL INFO Channel 00/00 : 0[0] -&gt; 1[1] via shared memory</span><br><span class="line">NCCL INFO Channel 01/00 : 0[0] -&gt; 2[2] via shared memory</span><br><span class="line">...</span><br></pre></td></tr></table></figure>
+
+<p>以及另一台机器上（同样 <code>PIX</code>）更隐蔽的情况：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">NCCL INFO Channel 00/00 : 0[0] -&gt; 1[1] via P2P/direct pointer   ← 日志说 P2P</span><br><span class="line">$ ./all_reduce_perf -b 1G -e 1G -g 8</span><br><span class="line">  1e+09  1e+09  float  sum  ...  algbw 6.2 GB/s  busbw 10.8 GB/s</span><br></pre></td></tr></table></figure>
+
+<p><strong>日志说是 P2P，带宽却只有 10.8 GB&#x2F;s</strong>。而同类机器正常应该是 20-25 GB&#x2F;s 量级。</p>
+<p>这两台机器的问题根源是同一件事，只是表现不同：</p>
+<table>
+<thead>
+<tr>
+<th>现象</th>
+<th>直接原因</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>via shared memory</code></td>
+<td><code>cudaDeviceCanAccessPeer</code> 返回 0，NCCL 判定 P2P 不可用</td>
+</tr>
+<tr>
+<td><code>via P2P</code> 但带宽减半</td>
+<td>P2P 请求被 ACS <strong>重定向到 root complex</strong>，走了远路</td>
+</tr>
+</tbody></table>
+<p>而这两个现象背后往往是同一组开关：<strong>BIOS 里默认打开的 ACS</strong>（Access Control Services）<br>以及 <strong>默认打开的 IOMMU 翻译模式</strong>。</p>
+<hr>
+<h2 id="1-先排除-NVLink：不是所有“带宽低”都跟-ACS-有关"><a href="#1-先排除-NVLink：不是所有“带宽低”都跟-ACS-有关" class="headerlink" title="1. 先排除 NVLink：不是所有“带宽低”都跟 ACS 有关"></a>1. 先排除 NVLink：不是所有“带宽低”都跟 ACS 有关</h2><p>在看 ACS&#x2F;IOMMU 之前必须先确认一件事：<strong>这台机器到底有没有用上 NVLink</strong>。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">$ nvidia-smi topo -m</span><br><span class="line">        GPU0  GPU1  GPU2  GPU3</span><br><span class="line">GPU0     X    NV18  NV18  NV18</span><br><span class="line">GPU1   NV18    X    NV18  NV18</span><br></pre></td></tr></table></figure>
+
+<p>如果 GPU 之间的符号是 <code>NV#</code>（<code>NV4</code> &#x2F; <code>NV12</code> &#x2F; <code>NV18</code> …），那么 NCCL 会直接走 NVLink。<br><strong>NVLink 的流量不经过 PCIe switch、不经过 root complex、不经过 IOMMU</strong>，<br>ACS 与 IOMMU 的配置对它<strong>完全无关</strong>。</p>
+<p>所以本文的讨论范围有明确前缀：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">本文适用于：GPU 之间通过 PCIe 交换（符号是 PIX / PXB / PHB / SYS）</span><br><span class="line">本文不适用于：GPU 之间有 NVLink（符号是 NV#）</span><br></pre></td></tr></table></figure>
+
+<blockquote>
+<p>即使一台机器既有 NVLink 又有 PCIe（例如 HGX 内部 4 张卡 NVLink、跨组走 PCIe），<br>也要看是哪一对 GPU 在通信。<code>nvidia-smi topo -m</code> 是<strong>逐对</strong>的矩阵，<br>不存在“整机有 NVLink”这种说法。</p>
+</blockquote>
+<hr>
+<h2 id="2-PCIe-拓扑：PIX-PXB-PHB-SYS-到底说了什么"><a href="#2-PCIe-拓扑：PIX-PXB-PHB-SYS-到底说了什么" class="headerlink" title="2. PCIe 拓扑：PIX / PXB / PHB / SYS 到底说了什么"></a>2. PCIe 拓扑：<code>PIX / PXB / PHB / SYS</code> 到底说了什么</h2><h3 id="2-1-官方图例（死记这四个）"><a href="#2-1-官方图例（死记这四个）" class="headerlink" title="2.1 官方图例（死记这四个）"></a>2.1 官方图例（死记这四个）</h3><p><code>nvidia-smi topo -m</code> 的 legend 原文：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line">X    = Self</span><br><span class="line">SYS  = Connection traversing PCIe as well as the SMP interconnect between NUMA</span><br><span class="line">       nodes (e.g., QPI/UPI)</span><br><span class="line">NODE = Connection traversing PCIe as well as the interconnect between PCIe</span><br><span class="line">       Host Bridges within a NUMA node</span><br><span class="line">PHB  = Connection traversing PCIe as well as a PCIe Host Bridge (typically the CPU)</span><br><span class="line">PXB  = Connection traversing multiple PCIe bridges (without traversing the PCIe Host Bridge)</span><br><span class="line">PIX  = Connection traversing at most a single PCIe bridge</span><br><span class="line">NV#  = Connection traversing a bonded set of # NVLinks</span><br></pre></td></tr></table></figure>
+
+<h3 id="2-2-符号与物理路径的对应表"><a href="#2-2-符号与物理路径的对应表" class="headerlink" title="2.2 符号与物理路径的对应表"></a>2.2 符号与物理路径的对应表</h3><table>
+<thead>
+<tr>
+<th>符号</th>
+<th>物理路径</th>
+<th>经过 root complex？</th>
+<th>是否可能走 switch 内部？</th>
+<th>受 ACS 影响</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>NV#</code></td>
+<td>NVLink</td>
+<td>否</td>
+<td>—</td>
+<td>否</td>
+</tr>
+<tr>
+<td><code>PIX</code></td>
+<td>GPU → 1 个 PCIe switch → GPU</td>
+<td><strong>可以不经过</strong></td>
+<td>是</td>
+<td><strong>强</strong></td>
+</tr>
+<tr>
+<td><code>PXB</code></td>
+<td>GPU → 多个 PCIe switch → GPU</td>
+<td>可以不经过</td>
+<td>是（多级）</td>
+<td><strong>强</strong></td>
+</tr>
+<tr>
+<td><code>PHB</code></td>
+<td>GPU → PCIe Host Bridge（CPU）→ GPU</td>
+<td><strong>必须经过</strong></td>
+<td>否</td>
+<td>中（本来就要过 RC）</td>
+</tr>
+<tr>
+<td><code>NODE</code></td>
+<td>同一 NUMA 节点内的多个 Host Bridge</td>
+<td>必须经过</td>
+<td>否</td>
+<td>中</td>
+</tr>
+<tr>
+<td><code>SYS</code></td>
+<td>跨 NUMA &#x2F; 跨 socket（UPI &#x2F; Infinity Fabric）</td>
+<td>必须经过</td>
+<td>否</td>
+<td>中</td>
+</tr>
+</tbody></table>
+<p><strong>关键结论</strong>：</p>
+<ol>
+<li><code>PIX</code> &#x2F; <code>PXB</code> 描述的是<strong>“存在 switch 内部转发的可能性”</strong>，不是保证。</li>
+<li>决定这个可能性是否兑现的，就是 <strong>ACS 的 P2P 重定向位</strong>。</li>
+<li>如果读出来是 <code>PHB</code> &#x2F; <code>SYS</code>，那么 P2P <strong>本来</strong>就要过 root complex，<br>ACS 开关带来的差异会小得多（但 IOMMU 模式仍然有影响）。</li>
+</ol>
+<h3 id="2-3-典型的三种服务器拓扑"><a href="#2-3-典型的三种服务器拓扑" class="headerlink" title="2.3 典型的三种服务器拓扑"></a>2.3 典型的三种服务器拓扑</h3><p><strong>拓扑 A：HGX &#x2F; DGX 类（NVLink 全互联）</strong></p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line">   ┌────────── NVSwitch ──────────┐</span><br><span class="line">   │  GPU0  GPU1  GPU2  GPU3 ...  │   8 卡 NV18 全互联</span><br><span class="line">   └──────────────────────────────┘</span><br><span class="line">              │ (CPU → PCIe)</span><br><span class="line">        ┌─────┴─────┐</span><br><span class="line">        │  x86 CPU  │</span><br><span class="line">        └───────────┘</span><br><span class="line"></span><br><span class="line">→ 本文免疫。</span><br></pre></td></tr></table></figure>
+
+<p><strong>拓扑 B：GPU 直连 CPU root port（没有 PCIe switch）</strong></p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line">   ┌──────────── CPU Root Complex ────────────┐</span><br><span class="line">   │  root port0  root port1  root port2 ...  │</span><br><span class="line">   └──────┬───────────┬───────────┬───────────┘</span><br><span class="line">        GPU0        GPU1        GPU2</span><br><span class="line"></span><br><span class="line">→ 任意两张卡之间的 P2P 都必须经过 RC。</span><br><span class="line">→ ACS 开关意义不大（流量反正要到 RC），但 IOMMU 翻译开销仍然存在。</span><br><span class="line">→ 这种机器的 P2P 带宽上限就是 CPU 的 RC 转发能力（参考：PCIe Gen4 x16</span><br><span class="line">  单向 P2P 约 20-25 GB/s）。</span><br></pre></td></tr></table></figure>
+
+<p><strong>拓扑 C：GPU 挂在 PCIe switch 下（本文的主角）</strong></p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line">           ┌──────────────── CPU Root Complex + IOMMU ────────────────┐</span><br><span class="line">           └─────────────────────────┬────────────────────────────────┘</span><br><span class="line">                                     │</span><br><span class="line">                        ┌────────────▼────────────┐</span><br><span class="line">                        │   PCIe Switch (upstream) │</span><br><span class="line">                        │  ┌──────────┐ ┌──────────┐│</span><br><span class="line">                        │  │ Port 0   │ │ Port 1   ││</span><br><span class="line">                        │  └────┬─────┘ └─────┬────┘│</span><br><span class="line">                        │   GPU0          GPU1      │</span><br><span class="line">                        └───────────────────────────┘</span><br><span class="line"></span><br><span class="line">最优路径（ACS 关）： GPU0 ──(switch 内部 address routing)──▶ GPU1</span><br><span class="line">劣化路径（ACS 开）： GPU0 ──▶ up port ──▶ RC ──(IOMMU 翻译)──▶ RC ──▶ switch ──▶ GPU1</span><br></pre></td></tr></table></figure>
+
+<p><strong>注意拓扑 C 里 GPU 与 switch 的关系</strong>：GPU 只挂在一个 switch 的下游端口上。<br>switch 收到来自 GPU0 的 TLP 后，根据目标地址判断目标在 GPU1 的 BAR 窗口内，<br>可以实现 <strong>downstream port → downstream port 的转发</strong>（不少 switch 叫 “P2P forwarding”<br>或 “peer-to-peer routing”）。<strong>这就是 ACS 的 P2P Request Redirect 要禁止的事。</strong></p>
+<h3 id="2-4-为什么“PIX-但实际没走内部”这件事很难发现"><a href="#2-4-为什么“PIX-但实际没走内部”这件事很难发现" class="headerlink" title="2.4 为什么“PIX 但实际没走内部”这件事很难发现"></a>2.4 为什么“PIX 但实际没走内部”这件事很难发现</h3><p><code>nvidia-smi topo -m</code> 只反映<strong>物理拓扑</strong>（哪个 port 挂在哪）。它不做 ACS 位检查。<br>所以会出现：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">topo -m 显示 PIX   ↔   ACS 开启，流量实际绕 RC</span><br></pre></td></tr></table></figure>
+
+<p>要发现这一点，必须看 <code>nvidia-smi topo -p2p r/w</code> 或直接看 ACS 寄存器，<br>或者用 <code>NCCL_DEBUG=INFO</code> 看实际路径。这正是第二篇要做的事。</p>
+<hr>
+<h2 id="3-ACS：7-个子功能里哪一个是致命的"><a href="#3-ACS：7-个子功能里哪一个是致命的" class="headerlink" title="3. ACS：7 个子功能里哪一个是致命的"></a>3. ACS：7 个子功能里哪一个是致命的</h2><h3 id="3-1-ACS-在-PCIe-配置空间的位置"><a href="#3-1-ACS-在-PCIe-配置空间的位置" class="headerlink" title="3.1 ACS 在 PCIe 配置空间的位置"></a>3.1 ACS 在 PCIe 配置空间的位置</h3><p>ACS 是 PCIe 的一个 <strong>Extended Capability</strong>，在配置空间里由 <code>ECAP_ACS</code> 标识。<br>任何 PCIe 设备（GPU、PCIe switch 的端口、root port）都可以带这个 capability。</p>
+<p>每个带 ACS 的设备有两块 16 位寄存器：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">ACSCap  (read-only)   : 硬件支持哪些 ACS 子功能</span><br><span class="line">ACSCtl  (read/write)  : 当前启用了哪些子功能</span><br></pre></td></tr></table></figure>
+
+<p><strong>这两个必须区分开</strong>，这是排查时第一个高频误读点：</p>
+<ul>
+<li><code>ACSCap</code> 有某位 &#x3D; <strong>硬件能力存在</strong></li>
+<li><code>ACSCtl</code> 有某位 &#x3D; <strong>当前确实开着了</strong></li>
+</ul>
+<p><code>lspci -vvv</code> 给出的真实片段（示例，具体位因平台而异）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">Capabilities: [220 v1] Access Control Services</span><br><span class="line">    ACSCap: SrcValid+ TransBlk+ ReqRedir+ CmpltRedir+ UpstreamFwd+ EgressCtrl+ DirectTrans+</span><br><span class="line">    ACSCtl: SrcValid- TransBlk- ReqRedir+ CmpltRedir+ UpstreamFwd+ EgressCtrl- DirectTrans-</span><br></pre></td></tr></table></figure>
+
+<p>读法是：<strong>后端是 <code>+</code> 表示该位为 1（使能&#x2F;支持），<code>-</code> 表示 0</strong>。</p>
+<p>上面的例子意味着：硬件支持 7 项；但当前只开了 <code>ReqRedir+</code> 和 <code>CmpltRedir+</code><br>—— 这就足以把 P2P 全部重定向到 root complex。</p>
+<h3 id="3-2-七个-ACS-子功能逐条"><a href="#3-2-七个-ACS-子功能逐条" class="headerlink" title="3.2 七个 ACS 子功能逐条"></a>3.2 七个 ACS 子功能逐条</h3><table>
+<thead>
+<tr>
+<th>位</th>
+<th>子功能（lspci 名称）</th>
+<th>作用对象</th>
+<th>开启后 P2P 请求会怎样</th>
+<th>对 NCCL 带宽的影响</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0</td>
+<td>Source Validation (<code>SrcValid</code>)</td>
+<td>检查 TLP 的 Requester ID 是否与来源端口一致</td>
+<td><strong>不改路由</strong>，只做合法性校验</td>
+<td>无（但某些畸形路由会因此被丢弃）</td>
+</tr>
+<tr>
+<td>1</td>
+<td>Translation Blocking (<code>TransBlk</code>)</td>
+<td>阻止“未翻译”的请求通过</td>
+<td>要求走 ATS&#x2F;翻译路径</td>
+<td>中；无 ATS 时可导致请求被挡</td>
+</tr>
+<tr>
+<td><strong>2</strong></td>
+<td><strong>P2P Request Redirect (<code>ReqRedir</code>)</strong></td>
+<td><strong>所有 P2P 请求强制重定向到 Upstream（root complex）</strong></td>
+<td><strong>switch 内不再转发</strong></td>
+<td><strong>致命</strong></td>
+</tr>
+<tr>
+<td><strong>3</strong></td>
+<td><strong>P2P Completion Redirect (<code>CmpltRedir</code>)</strong></td>
+<td><strong>Completion 也重定向</strong></td>
+<td>与 bit2 配套；只开 bit2 会出问题</td>
+<td><strong>致命</strong></td>
+</tr>
+<tr>
+<td>4</td>
+<td>Upstream Forwarding (<code>UpstreamFwd</code>)</td>
+<td>强制全部向上游转发</td>
+<td>禁止下游端口之间的直通</td>
+<td>高</td>
+</tr>
+<tr>
+<td>5</td>
+<td>P2P Egress Control (<code>EgressCtrl</code>)</td>
+<td>细粒度控制允许哪些端口发起 P2P</td>
+<td>按端口配置</td>
+<td>视配置</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Direct Translated P2P (<code>DirectTrans</code>)</td>
+<td>允许已翻译的 P2P 直通</td>
+<td><strong>缓解</strong>（需配合 ATS）</td>
+<td>缓解</td>
+</tr>
+</tbody></table>
+<p><strong>这张表里唯一需要记住的是 bit 2 和 bit 3</strong>：</p>
+<ul>
+<li><code>ReqRedir</code> 让请求绕远路（走 RC）</li>
+<li><code>CmpltRedir</code> 让回来的 completion 也走同一条路</li>
+<li><strong>两者必须一起处理</strong>：只关其中一个，路由会变成畸形（请求走内部、completion 走 RC），<br>这是不少“我改了 ACS 但 P2P 更差了”的技术原因</li>
+</ul>
+<h3 id="3-3-重定向如何改变路由（一张图说清）"><a href="#3-3-重定向如何改变路由（一张图说清）" class="headerlink" title="3.3 重定向如何改变路由（一张图说清）"></a>3.3 重定向如何改变路由（一张图说清）</h3><figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br></pre></td><td class="code"><pre><span class="line">【ACS ReqRedir = 0 / CmpltRedir = 0】(最优)</span><br><span class="line"></span><br><span class="line">  GPU0 ──TLP──▶ Switch Port0</span><br><span class="line">                    │</span><br><span class="line">                    │ address routing 命中 GPU1 的 BAR 窗口</span><br><span class="line">                    │ → downstream port 转发（switch 内部）</span><br><span class="line">                    ▼</span><br><span class="line">                 Switch Port1 ──▶ GPU1         ◆ 不经过 RC，不经过 IOMMU</span><br><span class="line">                                                ◆ 延迟低，带宽高</span><br><span class="line"></span><br><span class="line"></span><br><span class="line">【ACS ReqRedir = 1 / CmpltRedir = 1】(劣化)</span><br><span class="line"></span><br><span class="line">  GPU0 ──TLP──▶ Switch Port0</span><br><span class="line">                    │</span><br><span class="line">                    │ ReqRedir 生效</span><br><span class="line">                    │ → 强制 up port 转发</span><br><span class="line">                    ▼</span><br><span class="line">                 Switch Upstream Port</span><br><span class="line">                    │</span><br><span class="line">                    ▼</span><br><span class="line">            ┌───────────────────────┐</span><br><span class="line">            │  CPU Root Complex     │   ◆ 必须转发一次</span><br><span class="line">            │  + IOMMU (VT-d/AMD-Vi)│   ◆ 若 translation 开启：每次 DMA 查 IOTLB</span><br><span class="line">            └──────────┬────────────┘</span><br><span class="line">                       │</span><br><span class="line">                       ▼</span><br><span class="line">                 Switch Downstream Port ──▶ GPU1</span><br><span class="line">                                              ◆ 两次穿越 PCIe link</span><br><span class="line">                                              ◆ 带宽上限被 RC 转发能力卡住</span><br></pre></td></tr></table></figure>
+
+<p><strong>“两次穿越”的量化</strong>（参考值，PCIe Gen4 x16 单向 ~25 GB&#x2F;s）：</p>
+<ul>
+<li>内部转发：1 次穿越（GPU0 → switch → GPU1）→ 接近 25 GB&#x2F;s</li>
+<li>RC 重定向：至少 2 次穿越（GPU0 → RC → GPU1）→ 经常只有 8-12 GB&#x2F;s</li>
+<li>若叠加 4KB 页的 IOMMU 翻译压力，还可能进一步掉到 5-8 GB&#x2F;s</li>
+</ul>
+<blockquote>
+<p>为什么“两次穿越”会更慢？因为 RC 不是为 P2P 设计的 DMA 引擎，<br>它的转发路径要经过 CPU 的 PCIe 控制器逻辑，而且通常与其它 PCIe 流量共享带宽。<br>加上 IOMMU 翻译后，每次访问还要查页表或 IOTLB。</p>
+</blockquote>
+<h3 id="3-4-为什么-BIOS-默认把它开着"><a href="#3-4-为什么-BIOS-默认把它开着" class="headerlink" title="3.4 为什么 BIOS 默认把它开着"></a>3.4 为什么 BIOS 默认把它开着</h3><p>ACS 的存在意义是<strong>虚拟化安全</strong>：</p>
+<ul>
+<li>把一张 GPU 直通给虚拟机后，ACS 保证它无法通过 P2P 去 DDoS 或窥探其它设备的内存</li>
+<li>SR-IOV &#x2F; 多租户场景下，ACS 是隔离的一部分</li>
+<li>服务器 BIOS 的默认策略是“安全优先”</li>
+</ul>
+<p>所以：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">单租户裸金属 GPU 集群（NCCL 自用）：ACS 关掉是安全的取舍</span><br><span class="line">多租户 / 虚拟机直通 / SR-IOV：ACS 往往是必需的，不能简单关</span><br></pre></td></tr></table></figure>
+
+<p><strong>这根线要在文章里划清楚</strong>：关 ACS 不是无代价的“优化”，是<strong>安全与性能的权衡</strong>。</p>
+<h3 id="3-5-各厂商-BIOS-里它叫什么"><a href="#3-5-各厂商-BIOS-里它叫什么" class="headerlink" title="3.5 各厂商 BIOS 里它叫什么"></a>3.5 各厂商 BIOS 里它叫什么</h3><p>不同 BIOS 的选项名不一样，因为主板厂商会包装这个名字：</p>
+<table>
+<thead>
+<tr>
+<th>平台 &#x2F; BIOS</th>
+<th>常见选项名</th>
+<th>位置</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>AMI（Supermicro 常见）</td>
+<td><code>ACS Enable</code>、<code>ACS Override</code></td>
+<td>Advanced → PCIe&#x2F;PCI Settings</td>
+</tr>
+<tr>
+<td>Dell（iDRAC &#x2F; System BIOS）</td>
+<td>ACS 相关开关</td>
+<td>System BIOS → Integrated Devices</td>
+</tr>
+<tr>
+<td>HPE（iLO &#x2F; RBSU）</td>
+<td><code>PCIe ACS</code></td>
+<td>BIOS&#x2F;Platform Config → PCIe</td>
+</tr>
+<tr>
+<td>Lenovo（XClarity）</td>
+<td>ACS 配置</td>
+<td>System Settings → Devices and I&#x2F;O Ports</td>
+</tr>
+<tr>
+<td>AMD EPYC 平台</td>
+<td>常见 <code>ACS Enable</code> + <code>ARI</code></td>
+<td>AMD CBS → NBIO</td>
+</tr>
+<tr>
+<td>Intel 平台</td>
+<td>常见 <code>PCIe ACS Override</code></td>
+<td>Advanced → PCI Configuration</td>
+</tr>
+</tbody></table>
+<p><strong>务实建议</strong>：BIOS 选项名不可靠（不同固件版本还会改），<br><strong>以 <code>lspci -vvv</code> 的 <code>ACSCtl</code> 位为准</strong>。第二篇会说明为什么 ACS 的关键位经常出现在<br><strong>PCIe switch 的端口</strong>上而不是 GPU 本身。</p>
+<hr>
+<h2 id="4-IOMMU：翻译开销从哪来"><a href="#4-IOMMU：翻译开销从哪来" class="headerlink" title="4. IOMMU：翻译开销从哪来"></a>4. IOMMU：翻译开销从哪来</h2><h3 id="4-1-IOMMU-在-DMA-路径上的位置"><a href="#4-1-IOMMU-在-DMA-路径上的位置" class="headerlink" title="4.1 IOMMU 在 DMA 路径上的位置"></a>4.1 IOMMU 在 DMA 路径上的位置</h3><p>设备发出的 DMA 地址，在设备看来是一个地址；在内存控制器看来是物理地址。<br>中间隔着的就是 IOMMU：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line">设备 (GPU)                      ┌─────────────┐</span><br><span class="line">     │  DMA 地址 (IOVA)          │   IOMMU     │</span><br><span class="line">     └──────────────▶  ┌────────┴─────────────┴────────┐</span><br><span class="line">                       │  查页表 / 查 IOTLB           │</span><br><span class="line">                       │  IOVA ──▶ HPA（物理地址）    │</span><br><span class="line">                       └────────┬──────────────────────┘</span><br><span class="line">                                │  HPA</span><br><span class="line">                                ▼</span><br><span class="line">                           内存控制器 ──▶ DRAM</span><br><span class="line"></span><br><span class="line">IOTLB = IOMMU 的 TLB（翻译缓存）</span><br><span class="line">页表遍历 = 页表项未命中时的多级内存读（x86 常见 4 级）</span><br></pre></td></tr></table></figure>
+
+<h3 id="4-2-三种运行模式（这是全文最容易混淆的地方）"><a href="#4-2-三种运行模式（这是全文最容易混淆的地方）" class="headerlink" title="4.2 三种运行模式（这是全文最容易混淆的地方）"></a>4.2 三种运行模式（这是全文最容易混淆的地方）</h3><table>
+<thead>
+<tr>
+<th>内核参数组合</th>
+<th>模式</th>
+<th>每笔 DMA 是否翻译</th>
+<th>对 P2P &#x2F; NCCL 的影响</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>无 IOMMU（BIOS 关）</td>
+<td>关闭</td>
+<td>否</td>
+<td>最快；无隔离</td>
+</tr>
+<tr>
+<td><code>intel_iommu=on iommu=pt</code><br>或 <code>amd_iommu=on iommu=pt</code></td>
+<td><strong>passthrough</strong></td>
+<td>不需要（设备使用 identity map）</td>
+<td>接近“无 IOMMU”，仍受 IOMMU 分组&#x2F;隔离框架管理</td>
+</tr>
+<tr>
+<td><code>intel_iommu=on</code>（无 <code>iommu=pt</code>）<br>或 <code>amd_iommu=on</code></td>
+<td><strong>translation</strong></td>
+<td><strong>是</strong>，每次缺 IOTLB 都要按页表翻译</td>
+<td>有开销；对 P2P 被 ACS 重定向后的路径影响最大</td>
+</tr>
+</tbody></table>
+<p><strong>必须澄清的两件事</strong>：</p>
+<ol>
+<li><p><strong><code>iommu=pt</code> ≠ 关闭 IOMMU</strong>。<br><code>pt</code> 是 passthrough 模式：设备仍然在 IOMMU 分组里、仍然受约束，<br>只是 DMA 地址被当作 identity 映射（不查表）。<br>很多文章写“关掉 IOMMU”，其实说的是 <code>iommu=pt</code>，这是两回事。</p>
+</li>
+<li><p><strong><code>iommu=pt</code> 只在 <code>intel_iommu=on</code> &#x2F; <code>amd_iommu=on</code> 同时生效时才有意义</strong>。<br>只写 <code>iommu=pt</code> 而没开 IOMMU 的话，那是无操作。</p>
+</li>
+</ol>
+<p>较新的内核还提供了 <code>iommu.passthrough=1</code> 这个等价参数（按内核版本而定），<br>它和 <code>iommu=pt</code> 一样表达“默认 passthrough”。</p>
+<h3 id="4-3-翻译开销的四个来源"><a href="#4-3-翻译开销的四个来源" class="headerlink" title="4.3 翻译开销的四个来源"></a>4.3 翻译开销的四个来源</h3><table>
+<thead>
+<tr>
+<th>来源</th>
+<th>机制</th>
+<th>何时最严重</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>IOTLB miss</strong></td>
+<td>未命中翻译缓存 → 页表遍历（4 级）</td>
+<td>访问模式随机、跨大区域</td>
+</tr>
+<tr>
+<td><strong>页大小</strong></td>
+<td>4KB 页 → 同样字节数需要 512 倍的页表项 vs 2MB 页</td>
+<td>DMA 缓冲区是 4KB 页映射</td>
+</tr>
+<tr>
+<td><strong>映射 &#x2F; 解映射调用</strong></td>
+<td><code>cudaHostRegister</code> &#x2F; <code>cudaMalloc</code> 时的 DMA map，涉及 <code>iommu_map</code></td>
+<td>频繁注册&#x2F;注销内存</td>
+</tr>
+<tr>
+<td><strong>无 ATS</strong></td>
+<td>设备没有地址翻译缓存，每笔访问都要过 IOMMU</td>
+<td>老 GPU &#x2F; 老平台</td>
+</tr>
+</tbody></table>
+<p><strong>关于页大小</strong>：NCCL 的 DMA 是<strong>大块连续</strong>的（buffer 动辄 2MB 起）。<br>如果 IOMMU 页表用的是 4KB 页，那么同样一个 2MB 的 DMA 区域需要 512 个页表项，<br>IOTLB 也更容易被冲掉。若能用 2MB hugepage 做 DMA 映射，翻译压力会显著下降。<br>（实践中 GPU 分配的显存较多是大页对齐的，但 host 侧 pinned memory 不一定。）</p>
+<h3 id="4-4-ATS：设备端的翻译缓存"><a href="#4-4-ATS：设备端的翻译缓存" class="headerlink" title="4.4 ATS：设备端的翻译缓存"></a>4.4 ATS：设备端的翻译缓存</h3><p>ATS（Address Translation Services）允许设备向 IOMMU 查询翻译并<strong>缓存到设备自己的<br>dev-TLB</strong>。有 ATS 时，设备的重复访问可以命中本地缓存，不必每次都问 IOMMU。</p>
+<p>与 ACS 的关联：</p>
+<ul>
+<li><code>Direct Translated P2P</code>（ACS bit 6）<strong>允许“已翻译”的 P2P 请求直通</strong>。<br>这是“开了 ATS 的平台上，ACS 与 P2P 可以共存”的机制。</li>
+<li>但 Direct Translated P2P 是<strong>缓解手段不是万能药</strong>：需要平台与设备都支持 ATS，<br>且驱动要显式使用它。</li>
+</ul>
+<h3 id="4-5-IOMMU-与-ACS-的耦合（本文最重要的一张图）"><a href="#4-5-IOMMU-与-ACS-的耦合（本文最重要的一张图）" class="headerlink" title="4.5 IOMMU 与 ACS 的耦合（本文最重要的一张图）"></a>4.5 IOMMU 与 ACS 的耦合（本文最重要的一张图）</h3><figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line">            ACS 关</span><br><span class="line">               │</span><br><span class="line">┌──────────────┴───────────────┐</span><br><span class="line">│  P2P 走 switch 内部转发        │</span><br><span class="line">│  ◆ 不经过 root complex        │</span><br><span class="line">│  ◆ 不经过 IOMMU               │</span><br><span class="line">│  → IOMMU 模式几乎无关（at best passthrough）  │</span><br><span class="line">└──────────────────────────────┘</span><br><span class="line"></span><br><span class="line">            ACS 开（ReqRedir + CmpltRedir）</span><br><span class="line">               │</span><br><span class="line">┌──────────────┴───────────────┐</span><br><span class="line">│  P2P 被重定向到 root complex   │</span><br><span class="line">│  → 必须经过 RC 的转发逻辑      │</span><br><span class="line">│  → 若 IOMMU=translation：每笔访问都要翻译       │</span><br><span class="line">│     4KB 页 + 大缓冲区 → IOTLB 压力 → 带宽雪崩  │</span><br><span class="line">│  → 若 IOMMU=pt：少一层翻译，但仍绕 RC（仍慢）  │</span><br><span class="line">└──────────────────────────────┘</span><br></pre></td></tr></table></figure>
+
+<p><strong>这张图把“ACS”和“IOMMU”合成了一个机制</strong>：</p>
+<ul>
+<li><strong>ACS 开 + IOMMU&#x3D;on</strong>：双重打击（路径远 + 翻译慢）</li>
+<li><strong>ACS 开 + IOMMU&#x3D;pt</strong>：只有路径远的打击（带宽从 25 掉到 12 附近）</li>
+<li><strong>ACS 关 + IOMMU&#x3D;on</strong>：路径近，IOMMU 影响退化为普通“host 内存路径”的开销</li>
+<li><strong>ACS 关 + IOMMU&#x3D;pt</strong>：最优</li>
+</ul>
+<p>这也解释了一个常见困惑：“为什么我改了 <code>iommu=pt</code> 带宽还是上不去？”<br>—— 因为 ACS 还开着，你只是去掉了第二重打击，第一重（绕远路）还在。</p>
+<h3 id="4-6-常见内核参数速查"><a href="#4-6-常见内核参数速查" class="headerlink" title="4.6 常见内核参数速查"></a>4.6 常见内核参数速查</h3><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>含义</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>intel_iommu=on</code></td>
+<td>打开 Intel VT-d</td>
+<td>常与 <code>iommu=pt</code> 搭配</td>
+</tr>
+<tr>
+<td><code>amd_iommu=on</code></td>
+<td>打开 AMD-Vi</td>
+<td>同上</td>
+</tr>
+<tr>
+<td><code>iommu=pt</code></td>
+<td>passthrough 模式</td>
+<td><strong>需要同时开着 iommu&#x3D;on&#x2F;amd_iommu&#x3D;on</strong></td>
+</tr>
+<tr>
+<td><code>iommu=off</code></td>
+<td>关闭 IOMMU</td>
+<td>需要 BIOS 也关，或内核强制</td>
+</tr>
+<tr>
+<td><code>iommu.passthrough=1</code></td>
+<td>新版通用写法，等价于 <code>iommu=pt</code></td>
+<td>按内核版本</td>
+</tr>
+<tr>
+<td><code>pci=disable_acs_redir=&lt;BDF,...&gt;</code></td>
+<td>禁用指定设备上的 ACS 重定向子功能</td>
+<td>**Linux 5.9+**，核心修复手段</td>
+</tr>
+</tbody></table>
+<p><code>pci=disable_acs_redir</code> 的具体语义（内核参数文档）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">pci=disable_acs_redir=&lt;domain&gt;:&lt;bus&gt;:&lt;dev&gt;.&lt;func&gt;,...</span><br></pre></td></tr></table></figure>
+
+<p>对列表里的每个设备，禁用其 ACS 的 <strong>redirect 类</strong>子功能（P2P Request Redirect、<br>P2P Completion Redirect、Upstream Forwarding、P2P Egress Control）。<br><strong>参数里写的是 PCIe switch 端口的 BDF，不是 GPU 的 BDF</strong> —— 这一点第二篇会展开。</p>
+<hr>
+<h2 id="5-NCCL-如何选择通信路径"><a href="#5-NCCL-如何选择通信路径" class="headerlink" title="5. NCCL 如何选择通信路径"></a>5. NCCL 如何选择通信路径</h2><p>前面讲的都是“链路层的能力”，最终要落到 NCCL 的决策上。</p>
+<h3 id="5-1-NCCL-的路径决策链"><a href="#5-1-NCCL-的路径决策链" class="headerlink" title="5.1 NCCL 的路径决策链"></a>5.1 NCCL 的路径决策链</h3><figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line">            cudaDeviceCanAccessPeer(i, j) == 1 ?</span><br><span class="line">                           │</span><br><span class="line">           ┌───────────────┴────────────────┐</span><br><span class="line">           │ 是（P2P 可用）                 │ 否（P2P 不可用）</span><br><span class="line">           ▼                                ▼</span><br><span class="line">检查 NCCL_P2P_LEVEL 与拓扑距离          走 SHM（shared memory）</span><br><span class="line">(LOC / NVL / PIX / PXB / PHB / SYS)      │</span><br><span class="line">                                         │ SHM 也被禁？</span><br><span class="line">           ┌───────────────┐             ▼</span><br><span class="line"> 拓扑满足 ─┤ via P2P/direct pointer│   走 NET（IB / socket）</span><br><span class="line">           └───────────────┘</span><br><span class="line"> 拓扑不满足 ──▶ 降级到 SHM / NET</span><br></pre></td></tr></table></figure>
+
+<p><strong>关键点</strong>：<code>cudaDeviceCanAccessPeer</code> 返回 1，<strong>只代表 P2P 在 CUDA 层面是“可用”的</strong>，<br>它<strong>不保证</strong>走的是 switch 内部最优路径。ACS 重定向时它仍然返回 1，<br>只是底层 DMA 走的是 RC。这就是“日志说 P2P、带宽减半”的机制来源。</p>
+<h3 id="5-2-NCCL-DEBUG-INFO-里要看的那几行"><a href="#5-2-NCCL-DEBUG-INFO-里要看的那几行" class="headerlink" title="5.2 NCCL_DEBUG=INFO 里要看的那几行"></a>5.2 <code>NCCL_DEBUG=INFO</code> 里要看的那几行</h3><figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">NCCL INFO Channel 00/00 : 0[0] -&gt; 1[1] via P2P/direct pointer   ← 走了 P2P（但可能是绕 RC 的 P2P）</span><br><span class="line">NCCL INFO Channel 00/00 : 0[0] -&gt; 1[1] via shared memory        ← 退化为 SHM</span><br><span class="line">NCCL INFO Channel 00/00 : 0[0] -&gt; 1[1] via NET/IB/0             ← 退化为网络</span><br></pre></td></tr></table></figure>
+
+<p>更完整的日志还会包含拓扑建图信息，建议打开：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,TOPOLOGY,GRAPH ./all_reduce_perf ...</span><br></pre></td></tr></table></figure>
+
+<h3 id="5-3-NCCL-相关环境变量（与本文相关的那几个）"><a href="#5-3-NCCL-相关环境变量（与本文相关的那几个）" class="headerlink" title="5.3 NCCL 相关环境变量（与本文相关的那几个）"></a>5.3 NCCL 相关环境变量（与本文相关的那几个）</h3><table>
+<thead>
+<tr>
+<th>变量</th>
+<th>取值</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>NCCL_DEBUG</code></td>
+<td><code>INFO</code> &#x2F; <code>TRACE</code></td>
+<td>打开日志</td>
+</tr>
+<tr>
+<td><code>NCCL_DEBUG_SUBSYS</code></td>
+<td><code>INIT,TOPOLOGY,GRAPH</code></td>
+<td>只看关心的子系统</td>
+</tr>
+<tr>
+<td><code>NCCL_P2P_DISABLE</code></td>
+<td><code>1</code></td>
+<td>强制禁用 P2P</td>
+</tr>
+<tr>
+<td><code>NCCL_P2P_LEVEL</code></td>
+<td><code>LOC</code>&#x2F;<code>NVL</code>&#x2F;<code>PIX</code>&#x2F;<code>PXB</code>&#x2F;<code>PHB</code>&#x2F;<code>SYS</code></td>
+<td>P2P 的拓扑门槛，低于该距离就不用 P2P</td>
+</tr>
+<tr>
+<td><code>NCCL_SHM_DISABLE</code></td>
+<td><code>1</code></td>
+<td>禁用 SHM（用来观察是否能退化到 NET）</td>
+</tr>
+<tr>
+<td><code>NCCL_NET_DISABLE</code></td>
+<td><code>1</code></td>
+<td>禁用网络（单机排障时用）</td>
+</tr>
+<tr>
+<td><code>NCCL_DMABUF_ENABLE</code></td>
+<td><code>1</code></td>
+<td>较新 NCCL 版本支持，用 DMA-BUF 做 P2P</td>
+</tr>
+<tr>
+<td><code>NCCL_BUFFSIZE</code></td>
+<td>字节数（默认 4MB）</td>
+<td>影响每次通信的数据块大小；太小时 DMA 开销比例高</td>
+</tr>
+</tbody></table>
+<h3 id="5-4-PIX-的两种可能（本文最重要的认知）"><a href="#5-4-PIX-的两种可能（本文最重要的认知）" class="headerlink" title="5.4 PIX 的两种可能（本文最重要的认知）"></a>5.4 <code>PIX</code> 的两种可能（本文最重要的认知）</h3><figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">nvidia-smi topo -m 显示 PIX</span><br><span class="line">        │</span><br><span class="line">        ├── ACS 关 → 流量走 switch 内部 → via P2P/direct pointer → 带宽正常</span><br><span class="line">        │</span><br><span class="line">        └── ACS 开 → 流量绕 root complex → 日志仍可能写 &quot;via P2P/direct pointer&quot;，</span><br><span class="line">                                       → busbw 只有约一半</span><br></pre></td></tr></table></figure>
+
+<p><strong>所以：<code>topo -m</code> 的 PIX 是“物理可能性”，不是“实际路径”。</strong><br>判定实际路径要看 <code>nvidia-smi topo -p2p r/w</code>、ACS 的 <code>ACSCtl</code> 位，<br>以及最终的 <code>nccl-tests</code> busbw —— 这三者的组合才能定性。第二篇给出完整判据表。</p>
+<h3 id="5-5-关于-algbw-与-busbw（机制篇只讲概念，实践篇给公式）"><a href="#5-5-关于-algbw-与-busbw（机制篇只讲概念，实践篇给公式）" class="headerlink" title="5.5 关于 algbw 与 busbw（机制篇只讲概念，实践篇给公式）"></a>5.5 关于 algbw 与 busbw（机制篇只讲概念，实践篇给公式）</h3><p><code>nccl-tests</code> 输出两个带宽：</p>
+<ul>
+<li><code>algbw</code>：算法带宽（每个 rank 的私有 buffer 的吞吐）</li>
+<li><code>busbw</code>：总线带宽（把集合通信的“总搬运量”折算成链路带宽）</li>
+</ul>
+<p><strong>必须用 <code>busbw</code> 来和链路峰值比较</strong>，否则会得出“带宽正常”的错误结论。<br>具体换算公式（all_reduce、all_gather、reduce_scatter 各不相同）在第二篇展开。</p>
+<hr>
+<h2 id="6-一张总图：从-BIOS-到-busbw-的完整因果链"><a href="#6-一张总图：从-BIOS-到-busbw-的完整因果链" class="headerlink" title="6. 一张总图：从 BIOS 到 busbw 的完整因果链"></a>6. 一张总图：从 BIOS 到 busbw 的完整因果链</h2><figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br></pre></td><td class="code"><pre><span class="line">┌─────────────────────────────────────────────────────────────────────┐</span><br><span class="line">│ BIOS 默认：ACS = on，IOMMU = on (translation)                        │</span><br><span class="line">└───────────────────────────────┬─────────────────────────────────────┘</span><br><span class="line">                                │</span><br><span class="line">                                ▼</span><br><span class="line">        GPU↔GPU 的 P2P TLP 被 switch 的 ReqRedir/CmpltRedir 重定向</span><br><span class="line">                                │</span><br><span class="line">                                ▼</span><br><span class="line">        流量被迫走 root complex（两次穿越 PCIe link）</span><br><span class="line">                                │</span><br><span class="line">                                ▼</span><br><span class="line">        若 IOMMU=translation 且映射用 4KB 页 → IOTLB 压力 + 页表遍历</span><br><span class="line">                                │</span><br><span class="line">                                ▼</span><br><span class="line">        RC 转发 + 翻译能力 ≪ switch 内部转发能力</span><br><span class="line">                                │</span><br><span class="line">                ┌───────────────┴────────────────┐</span><br><span class="line">                ▼                                ▼</span><br><span class="line">     cudaDeviceCanAccessPeer 返回 1      cudaDeviceCanAccessPeer 返回 0</span><br><span class="line">     NCCL 日志: via P2P/direct pointer   NCCL 日志: via shared memory</span><br><span class="line">     busbw 掉 ~50-60%（10-12 GB/s）     busbw 掉到 SHM 水平（约 8-12 GB/s）</span><br><span class="line">                │                                │</span><br><span class="line">                └───────────────┬────────────────┘</span><br><span class="line">                                ▼</span><br><span class="line">                    nccl-tests all_reduce_perf</span><br><span class="line">                    busbw 显著低于同拓扑预期（20-25 GB/s）</span><br></pre></td></tr></table></figure>
+
+<hr>
+<h2 id="7-三个常见误诊（以及正确说法）"><a href="#7-三个常见误诊（以及正确说法）" class="headerlink" title="7. 三个常见误诊（以及正确说法）"></a>7. 三个常见误诊（以及正确说法）</h2><h3 id="误诊-1：“nvidia-smi-topo-m-显示-PIX，所以-P2P-肯定走-switch”"><a href="#误诊-1：“nvidia-smi-topo-m-显示-PIX，所以-P2P-肯定走-switch”" class="headerlink" title="误诊 1：“nvidia-smi topo -m 显示 PIX，所以 P2P 肯定走 switch”"></a>误诊 1：“<code>nvidia-smi topo -m</code> 显示 <code>PIX</code>，所以 P2P 肯定走 switch”</h3><p><strong>错。</strong> <code>PIX</code> 是物理拓扑，ACS 可以把这条路径变成绕 RC。<br>正确做法是同时看 <code>topo -p2p r/w</code>、<code>lspci</code> 的 <code>ACSCtl</code> 位、<br><code>NCCL_DEBUG=INFO</code> 的实际路径。</p>
+<h3 id="误诊-2：“带宽低，把-IOMMU-关了就行”"><a href="#误诊-2：“带宽低，把-IOMMU-关了就行”" class="headerlink" title="误诊 2：“带宽低，把 IOMMU 关了就行”"></a>误诊 2：“带宽低，把 IOMMU 关了就行”</h3><p><strong>大部分情况下不对。</strong> 单独关 IOMMU（或设 <code>iommu=pt</code>）只去掉“翻译”这一层，<br><strong>去不掉“ACS 重定向导致的绕 RC”</strong>。而且很多 BIOS 里“关 IOMMU”会连带<br>影响其它设置，甚至在某些平台上 P2P 的可用性判定会变。</p>
+<p>正确顺序是：<strong>先看 ACS 的 <code>ReqRedir</code>&#x2F;<code>CmpltRedir</code> 是不是开的，再看 IOMMU 模式</strong>。</p>
+<h3 id="误诊-3：“NCCL-P2P-DISABLE-1-能加速，那就一直禁用-P2P”"><a href="#误诊-3：“NCCL-P2P-DISABLE-1-能加速，那就一直禁用-P2P”" class="headerlink" title="误诊 3：“NCCL_P2P_DISABLE=1 能加速，那就一直禁用 P2P”"></a>误诊 3：“<code>NCCL_P2P_DISABLE=1</code> 能加速，那就一直禁用 P2P”</h3><p><strong>反直觉但真实存在的现象</strong>：如果 ACS 强制 P2P 绕 RC，且带宽掉到<br>比 SHM 还差的水平，禁用 P2P 走 SHM 反而可能略快。<br>但这是<strong>症状层面的妥协</strong>，不是解法 —— 解法是修 ACS 路径，让 P2P 走 switch 内部。<br>把 <code>NCCL_P2P_DISABLE=1</code> 当长期方案，等于放弃了 P2P 带来的那部分带宽。</p>
+<hr>
+<h2 id="8-小结"><a href="#8-小结" class="headerlink" title="8. 小结"></a>8. 小结</h2><p>把本文压缩成三句话：</p>
+<ol>
+<li><strong>ACS 的 <code>ReqRedir</code> + <code>CmpltRedir</code> 决定 P2P 走不走 switch 内部</strong>；<br>这是“PIX 但带宽减半”的第一性原因。</li>
+<li><strong>IOMMU 的 translation 模式会放大 ACS 重定向的代价</strong>；<br><code>iommu=pt</code> 能去掉翻译开销，但<strong>不能</strong>解决绕 RC 的问题。</li>
+<li><strong>NCCL 只是读 <code>cudaDeviceCanAccessPeer</code> 的结果</strong>；<br>它无法区分“走 switch 内部的 P2P”和“绕 RC 的 P2P”，所以必须由管理员<br>用 <code>nvidia-smi topo -p2p</code> + <code>lspci</code> + <code>nccl-tests</code> 自己定性。</li>
+</ol>
+<hr>
+<h2 id="9-下一篇"><a href="#9-下一篇" class="headerlink" title="9. 下一篇"></a>9. 下一篇</h2><p>第二篇会给出：</p>
+<ul>
+<li>10 条可复制的排查命令（拓扑 → P2P → ACS → IOMMU → NCCL → 带宽）</li>
+<li><code>NCCL_DEBUG=INFO</code> 两份日志对照（正常 vs 异常）</li>
+<li>3×3 实验矩阵（ACS × IOMMU 逐项拆开验证）</li>
+<li>5 种修复方案，按侵入性从低到高</li>
+<li>3 个真实场景的排查剧本（含一个“不能修”的案例）</li>
+<li>完整验证清单 + 命令速查卡</li>
+</ul>
+<p>→ <a target="_blank" rel="noopener" href="https://izsk.me/2026/12/24/AI-Infra-ACS-IOMMU-Part2-Practice/">《ACS &#x2F; IOMMU 排查手册：从 lspci 到 nccl-tests 的定位与修复》</a></p>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="reward-container">
+  <div>Buy Me a Coffee</div>
+  <button>
+    赞赏
+  </button>
+  <div class="post-reward">
+      <div>
+        <img src="/images/wechatpayme.png" alt="周淑科 微信">
+        <span>微信</span>
+      </div>
+      <div>
+        <img src="/images/alipayme.jpg" alt="周淑科 支付宝">
+        <span>支付宝</span>
+      </div>
+
+  </div>
+</div>
+
+          
+
+<div class="post-copyright">
+<ul>
+  <li class="post-copyright-author">
+      <strong>本文作者： </strong>周淑科
+  </li>
+  <li class="post-copyright-link">
+      <strong>本文链接：</strong>
+      <a href="https://zhoushuke.github.io/2026/12/24/AI-Infra-ACS-IOMMU-Part1-Mechanism/" title="PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制">https://zhoushuke.github.io/2026/12/24/AI-Infra-ACS-IOMMU-Part1-Mechanism/</a>
+  </li>
+  <li class="post-copyright-license">
+      <strong>版权声明： </strong>本站所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="noopener" target="_blank"><i class="fab fa-fw fa-creative-commons"></i>BY-NC-SA</a> 许可协议。转载请保留原文作者及链接！
+  </li>
+</ul>
+</div>
+
+          <div class="post-tags">
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/2026/12/13/24-export-inference/" rel="prev" title="PyTorch 模型训练系列 24 — 权重导出与推理验证">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 24 — 权重导出与推理验证
+                </a>
+            </div>
+            <div class="post-nav-item">
+                <a href="/2026/12/24/AI-Infra-ACS-IOMMU-Part2-Practice/" rel="next" title="ACS / IOMMU 排查手册：从 lspci 到 nccl-tests 的定位与修复">
+                  ACS / IOMMU 排查手册：从 lspci 到 nccl-tests 的定位与修复 <i class="fa fa-angle-right"></i>
+                </a>
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">周淑科</span>
+  </div>
+<div class="wordcount">
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-chart-line"></i>
+    </span>
+      <span>站点总字数：</span>
+    <span title="站点总字数">1.1m</span>
+  </span>
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-coffee"></i>
+    </span>
+      <span>站点阅读时长 &asymp;</span>
+    <span title="站点阅读时长">17:20</span>
+  </span>
+</div>
+<div class="busuanzi-count">
+    <span class="post-meta-item" id="busuanzi_container_site_uv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-user"></i>
+      </span>
+      <span class="site-uv" title="总访客量">
+        <span id="busuanzi_value_site_uv"></span>
+      </span>
+    </span>
+    <span class="post-meta-item" id="busuanzi_container_site_pv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-eye"></i>
+      </span>
+      <span class="site-pv" title="总访问量">
+        <span id="busuanzi_value_site_pv"></span>
+      </span>
+    </span>
+</div>
+  <div class="powered-by">Powered by <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a>
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="back-to-top" role="button" aria-label="返回顶部">
+    <i class="fa fa-arrow-up fa-lg"></i>
+    <span>0%</span>
+  </div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/motion.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/hexo-generator-searchdb/1.4.1/search.js" integrity="sha256-1kfA5uHPf65M5cphT2dvymhkuyHPQp5A53EGZOnOLmc=" crossorigin="anonymous"></script>
+<script src="/js/third-party/search/local-search.js"></script>
+
+
+
+
+
+
+
+  
+  <script async src="https://cn.vercount.one/js"></script>
+
+
+
+
+
+</body>
+</html>

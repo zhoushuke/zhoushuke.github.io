@@ -1,0 +1,1048 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: dark)"><meta name="generator" content="Hexo 6.2.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+
+<link rel="stylesheet" href="/css/main.css">
+
+<link rel="stylesheet" href="https://fonts.loli.net/css?family=Lato:300,300italic,400,400italic,700,700italic%7CRoboto+Mono:300,300italic,400,400italic,700,700italic&display=swap&subset=latin,latin-ext">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" integrity="sha256-5eIC48iZUHmSlSUz9XtjRyK2mzQkHScZY1WdMaoz74E=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/3.1.1/animate.min.css" integrity="sha256-PR7ttpcvz8qrF57fur/yAx1qXMFJeJFiA6pSzWi0OIE=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"zhoushuke.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":true,"version":"8.21.1","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"copycode":{"enable":true,"style":"mac"},"fold":{"enable":true,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":false,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":false,"nav":null},"stickytabs":false,"motion":{"enable":true,"async":false,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"prism":false,"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"},"path":"/search.xml","localsearch":{"enable":true,"top_n_per_article":1,"unescape":false,"preload":false}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="系列第一篇：《PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制》 原理在上一篇。本文只讲怎么做：一串命令、几张判据表、一套实验矩阵、五个修复方案。 所有带宽数字均为参考值（PCIe Gen4&#x2F;Gen5 链路理论值 + 社区实测），必须你用自己机器实测校准。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="ACS &#x2F; IOMMU 排查手册：从 lspci 到 nccl-tests 的定位与修复">
+<meta property="og:url" content="https://zhoushuke.github.io/2026/12/24/AI-Infra-ACS-IOMMU-Part2-Practice/index.html">
+<meta property="og:site_name" content="Z.S.K.&#39;s Records">
+<meta property="og:description" content="系列第一篇：《PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制》 原理在上一篇。本文只讲怎么做：一串命令、几张判据表、一套实验矩阵、五个修复方案。 所有带宽数字均为参考值（PCIe Gen4&#x2F;Gen5 链路理论值 + 社区实测），必须你用自己机器实测校准。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-24T01:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T04:49:11.958Z">
+<meta property="article:author" content="周淑科">
+<meta property="article:tag" content="AI-Infra">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://zhoushuke.github.io/2026/12/24/AI-Infra-ACS-IOMMU-Part2-Practice/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":"","permalink":"https://zhoushuke.github.io/2026/12/24/AI-Infra-ACS-IOMMU-Part2-Practice/","path":"2026/12/24/AI-Infra-ACS-IOMMU-Part2-Practice/","title":"ACS / IOMMU 排查手册：从 lspci 到 nccl-tests 的定位与修复"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>ACS / IOMMU 排查手册：从 lspci 到 nccl-tests 的定位与修复 | Z.S.K.'s Records</title>
+  
+
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage" class="use-motion">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">Z.S.K.'s Records</p>
+      <i class="logo-line"></i>
+    </a>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+        <i class="fa fa-search fa-fw fa-lg"></i>
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="fa fa-home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/ZSK-Profile.pdf" rel="section"><i class="fa fa-user fa-fw"></i>简历</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="fa fa-tags fa-fw"></i>标签</a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="fa fa-th fa-fw"></i>分类</a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="fa fa-archive fa-fw"></i>归档</a></li><li class="menu-item menu-item-commonweal"><a href="/404.html" rel="section"><i class="fa fa-heartbeat fa-fw"></i>公益 404</a></li>
+      <li class="menu-item menu-item-search">
+        <a role="button" class="popup-trigger"><i class="fa fa-search fa-fw"></i>搜索
+        </a>
+      </li>
+  </ul>
+</nav>
+
+
+
+  <div class="search-pop-overlay">
+    <div class="popup search-popup">
+      <div class="search-header">
+        <span class="search-icon">
+          <i class="fa fa-search"></i>
+        </span>
+        <div class="search-input-container">
+          <input autocomplete="off" autocapitalize="off" maxlength="80"
+                placeholder="搜索..." spellcheck="false"
+                type="search" class="search-input">
+        </div>
+        <span class="popup-btn-close" role="button">
+          <i class="fa fa-times-circle"></i>
+        </span>
+      </div>
+      <div class="search-result-container">
+        <div class="search-result-icon">
+          <i class="fa fa-spinner fa-pulse fa-5x"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#0-%E6%8E%92%E6%9F%A5%E6%B5%81%E7%A8%8B%E6%80%BB%E8%A7%88"><span class="nav-number">1.</span> <span class="nav-text">0. 排查流程总览</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E7%AC%AC%E2%91%A0%E6%AD%A5%EF%BC%9A%E6%8B%93%E6%89%91"><span class="nav-number">2.</span> <span class="nav-text">1. 第①步：拓扑</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E7%AC%AC%E2%91%A1%E6%AD%A5%EF%BC%9AP2P-%E8%83%BD%E5%8A%9B"><span class="nav-number">3.</span> <span class="nav-text">2. 第②步：P2P 能力</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-nvidia-smi-topo-p2p-r-x2F-p2p-w"><span class="nav-number">3.1.</span> <span class="nav-text">2.1 nvidia-smi topo -p2p r &#x2F; -p2p w</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-%E7%94%A8-CUDA-API-%E9%AA%8C%E8%AF%81%EF%BC%88%E5%8F%AF%E9%80%89%EF%BC%8C%E5%86%99%E4%B8%AA%E5%B0%8F%E6%B5%8B%E8%AF%95%EF%BC%89"><span class="nav-number">3.2.</span> <span class="nav-text">2.2 用 CUDA API 验证（可选，写个小测试）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-p2pBandwidthLatencyTest%EF%BC%88%E8%83%BD%E5%8A%9B-%E2%86%92-%E5%B8%A6%E5%AE%BD%EF%BC%89"><span class="nav-number">3.3.</span> <span class="nav-text">2.3 p2pBandwidthLatencyTest（能力 → 带宽）</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E7%AC%AC%E2%91%A2%E6%AD%A5%EF%BC%9AACS-%E4%BD%BF%E8%83%BD-%E2%80%94%E2%80%94-%E8%BF%99%E6%89%8D%E6%98%AF%E5%85%B3%E9%94%AE"><span class="nav-number">4.</span> <span class="nav-text">3. 第③步：ACS 使能 —— 这才是关键</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#3-1-%E5%85%88%E7%9C%8B-GPU%EF%BC%8C%E5%86%8D%E7%9C%8B-switch-%E7%AB%AF%E5%8F%A3"><span class="nav-number">4.1.</span> <span class="nav-text">3.1 先看 GPU，再看 switch 端口</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-2-%E4%B8%80%E9%94%AE%E6%89%AB%E6%8F%8F%E8%84%9A%E6%9C%AC"><span class="nav-number">4.2.</span> <span class="nav-text">3.2 一键扫描脚本</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-3-%E5%88%A4%E6%8D%AE%E8%A1%A8"><span class="nav-number">4.3.</span> <span class="nav-text">3.3 判据表</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-4-%E6%80%8E%E4%B9%88%E8%AF%BB-lspci-%E7%9A%84%E7%9C%9F%E5%AE%9E%E8%BE%93%E5%87%BA%EF%BC%88%E9%80%90%E5%AD%97%E6%AE%B5%EF%BC%89"><span class="nav-number">4.4.</span> <span class="nav-text">3.4 怎么读 lspci 的真实输出（逐字段）</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E7%AC%AC%E2%91%A3%E6%AD%A5%EF%BC%9AIOMMU-%E6%A8%A1%E5%BC%8F"><span class="nav-number">5.</span> <span class="nav-text">4. 第④步：IOMMU 模式</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E4%B8%89%E6%9D%A1%E5%91%BD%E4%BB%A4%E5%AE%9A%E4%BD%8D%E5%BD%93%E5%89%8D%E6%A8%A1%E5%BC%8F"><span class="nav-number">5.1.</span> <span class="nav-text">4.1 三条命令定位当前模式</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E5%88%A4%E5%AE%9A%E8%A1%A8"><span class="nav-number">5.2.</span> <span class="nav-text">4.2 判定表</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-3-%E7%9C%8B%E6%9F%90%E4%B8%AA-GPU-%E5%B1%9E%E4%BA%8E%E5%93%AA%E4%B8%AA-IOMMU-group"><span class="nav-number">5.3.</span> <span class="nav-text">4.3 看某个 GPU 属于哪个 IOMMU group</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-4-%E9%A9%B1%E5%8A%A8%E6%A8%A1%E5%9D%97%E6%A3%80%E6%9F%A5"><span class="nav-number">5.4.</span> <span class="nav-text">4.4 驱动模块检查</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-5-%E7%BB%84%E5%90%88%E5%AE%9A%E4%BD%8D%E8%A1%A8"><span class="nav-number">5.5.</span> <span class="nav-text">4.5 组合定位表</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E7%AC%AC%E2%91%A4%E6%AD%A5%EF%BC%9ANCCL-%E5%AE%9E%E9%99%85%E8%B5%B0%E4%BA%86%E5%93%AA%E6%9D%A1%E8%B7%AF"><span class="nav-number">6.</span> <span class="nav-text">5. 第⑤步：NCCL 实际走了哪条路</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#5-1-%E5%91%BD%E4%BB%A4"><span class="nav-number">6.1.</span> <span class="nav-text">5.1 命令</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-2-%E4%B8%A4%E4%BB%BD%E6%97%A5%E5%BF%97%E5%AF%B9%E7%85%A7"><span class="nav-number">6.2.</span> <span class="nav-text">5.2 两份日志对照</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-3-%E5%88%A4%E6%8D%AE%E8%A1%A8"><span class="nav-number">6.3.</span> <span class="nav-text">5.3 判据表</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E7%AC%AC%E2%91%A5%E6%AD%A5%EF%BC%9A%E9%87%8F%E5%8C%96"><span class="nav-number">7.</span> <span class="nav-text">6. 第⑥步：量化</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E4%B8%89%E5%A5%97%E5%B7%A5%E5%85%B7%E7%9A%84%E5%88%86%E5%B7%A5"><span class="nav-number">7.1.</span> <span class="nav-text">6.1 三套工具的分工</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-p2pBandwidthLatencyTest"><span class="nav-number">7.2.</span> <span class="nav-text">6.2 p2pBandwidthLatencyTest</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-3-nvbandwidth"><span class="nav-number">7.3.</span> <span class="nav-text">6.3 nvbandwidth</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-4-nccl-tests-%E4%B8%8E-busbw-%E5%85%AC%E5%BC%8F"><span class="nav-number">7.4.</span> <span class="nav-text">6.4 nccl-tests 与 busbw 公式</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-5-%E5%85%B3%E4%BA%8E-4KB-vs-2MB-%E9%A1%B5%EF%BC%88%E8%83%BD%E6%9F%A5%E7%9A%84%EF%BC%89"><span class="nav-number">7.5.</span> <span class="nav-text">6.5 关于 4KB vs 2MB 页（能查的）</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E5%AE%9E%E9%AA%8C%E7%9F%A9%E9%98%B5%EF%BC%9A%E6%8A%8A-ACS-%E5%92%8C-IOMMU-%E6%8B%86%E5%BC%80%E9%AA%8C%E8%AF%81"><span class="nav-number">8.</span> <span class="nav-text">7. 实验矩阵：把 ACS 和 IOMMU 拆开验证</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#7-1-3%C3%973-%E8%AE%BE%E8%AE%A1"><span class="nav-number">8.1.</span> <span class="nav-text">7.1 3×3 设计</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-2-%E6%93%8D%E4%BD%9C%E7%BA%AA%E5%BE%8B"><span class="nav-number">8.2.</span> <span class="nav-text">7.2 操作纪律</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-3-%E8%AE%B0%E5%BD%95%E8%A1%A8%E6%A8%A1%E6%9D%BF"><span class="nav-number">8.3.</span> <span class="nav-text">7.3 记录表模板</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E4%BF%AE%E5%A4%8D%E6%96%B9%E6%A1%88%EF%BC%88%E6%8C%89%E4%BE%B5%E5%85%A5%E6%80%A7%E4%BB%8E%E4%BD%8E%E5%88%B0%E9%AB%98%EF%BC%89"><span class="nav-number">9.</span> <span class="nav-text">8. 修复方案（按侵入性从低到高）</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#8-1-%E6%96%B9%E6%A1%88%E4%B8%80%EF%BC%9A%E5%86%85%E6%A0%B8%E5%8F%82%E6%95%B0-pci-disable-acs-redir-%EF%BC%88%E6%9C%80%E6%8E%A8%E8%8D%90%EF%BC%89"><span class="nav-number">9.1.</span> <span class="nav-text">8.1 方案一：内核参数 pci&#x3D;disable_acs_redir&#x3D;（最推荐）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-2-%E6%96%B9%E6%A1%88%E4%BA%8C%EF%BC%9ABIOS-%E5%85%B3%E9%97%AD-ACS"><span class="nav-number">9.2.</span> <span class="nav-text">8.2 方案二：BIOS 关闭 ACS</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-3-%E6%96%B9%E6%A1%88%E4%B8%89%EF%BC%9Aiommu-pt"><span class="nav-number">9.3.</span> <span class="nav-text">8.3 方案三：iommu&#x3D;pt</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-4-%E6%96%B9%E6%A1%88%E5%9B%9B%EF%BC%9ANCCL-%E4%BE%A7"><span class="nav-number">9.4.</span> <span class="nav-text">8.4 方案四：NCCL 侧</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-5-%E6%96%B9%E6%A1%88%E4%BA%94%EF%BC%9A%E6%8B%93%E6%89%91%E4%B8%8E%E9%83%A8%E7%BD%B2%E4%BC%98%E5%8C%96"><span class="nav-number">9.5.</span> <span class="nav-text">8.5 方案五：拓扑与部署优化</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E4%B8%89%E4%B8%AA%E6%A1%88%E4%BE%8B%E5%89%A7%E6%9C%AC"><span class="nav-number">10.</span> <span class="nav-text">9. 三个案例剧本</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E6%A1%88%E4%BE%8B-A%EF%BC%9APIX-%E4%BD%86-busbw-%E5%8F%AA%E6%9C%89-11-GB-x2F-s"><span class="nav-number">10.1.</span> <span class="nav-text">案例 A：PIX 但 busbw 只有 11 GB&#x2F;s</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E6%A1%88%E4%BE%8B-B%EF%BC%9AVM-%E7%9B%B4%E9%80%9A%EF%BC%8CP2P-%E5%AE%8C%E5%85%A8%E4%B8%8D%E5%8F%AF%E7%94%A8"><span class="nav-number">10.2.</span> <span class="nav-text">案例 B：VM 直通，P2P 完全不可用</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E6%A1%88%E4%BE%8B-C%EF%BC%9Aiommu-pt-%E5%B7%B2%E8%AE%BE%EF%BC%8C%E5%B8%A6%E5%AE%BD%E4%BB%8D%E5%B7%AE"><span class="nav-number">10.3.</span> <span class="nav-text">案例 C：iommu&#x3D;pt 已设，带宽仍差</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#10-%E4%BF%AE%E5%A4%8D%E5%90%8E%E7%9A%84%E9%AA%8C%E8%AF%81%E6%B8%85%E5%8D%95"><span class="nav-number">11.</span> <span class="nav-text">10. 修复后的验证清单</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#11-%E9%99%84%E5%BD%95"><span class="nav-number">12.</span> <span class="nav-text">11. 附录</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E9%99%84%E5%BD%95-A%EF%BC%9A%E5%91%BD%E4%BB%A4%E9%80%9F%E6%9F%A5%E5%8D%A1"><span class="nav-number">12.1.</span> <span class="nav-text">附录 A：命令速查卡</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E9%99%84%E5%BD%95-B%EF%BC%9A%E5%86%85%E6%A0%B8%E5%8F%82%E6%95%B0%E4%B8%8E%E5%9B%BA%E4%BB%B6%E9%80%89%E9%A1%B9%E9%80%9F%E6%9F%A5"><span class="nav-number">12.2.</span> <span class="nav-text">附录 B：内核参数与固件选项速查</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E9%99%84%E5%BD%95-C%EF%BC%9A%E5%8F%82%E8%80%83%E6%9D%A5%E6%BA%90"><span class="nav-number">12.3.</span> <span class="nav-text">附录 C：参考来源</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E9%99%84%E5%BD%95-D%EF%BC%9A%E6%9C%AF%E8%AF%AD%E8%A1%A8"><span class="nav-number">12.4.</span> <span class="nav-text">附录 D：术语表</span></a></li></ol></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+    <img class="site-author-image" itemprop="image" alt="周淑科"
+      src="/images/avatar.gif">
+  <p class="site-author-name" itemprop="name">周淑科</p>
+  <div class="site-description" itemprop="description">Better Later Than Never</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">32</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="cc-license animated" itemprop="license">
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" class="cc-opacity" rel="noopener" target="_blank"><img src="https://cdnjs.cloudflare.com/ajax/libs/creativecommons-vocabulary/2020.11.3/assets/license_badges/small/by_nc_sa.svg" alt="Creative Commons"></a>
+  </div>
+
+        </div>
+      </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://zhoushuke.github.io/2026/12/24/AI-Infra-ACS-IOMMU-Part2-Practice/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="周淑科">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="Z.S.K.'s Records">
+      <meta itemprop="description" content="Better Later Than Never">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="ACS / IOMMU 排查手册：从 lspci 到 nccl-tests 的定位与修复 | Z.S.K.'s Records">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          ACS / IOMMU 排查手册：从 lspci 到 nccl-tests 的定位与修复
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+
+      <time title="创建时间：2026-12-24 09:00:00" itemprop="dateCreated datePublished" datetime="2026-12-24T09:00:00+08:00">2026-12-24</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/AI-Infra/" itemprop="url" rel="index"><span itemprop="name">AI-Infra</span></a>
+        </span>
+    </span>
+
+  
+    <span class="post-meta-item" title="阅读次数" id="busuanzi_container_page_pv">
+      <span class="post-meta-item-icon">
+        <i class="far fa-eye"></i>
+      </span>
+      <span class="post-meta-item-text">阅读次数：</span>
+      <span id="busuanzi_value_page_pv"></span>
+    </span>
+    <span class="post-meta-break"></span>
+    <span class="post-meta-item" title="本文字数">
+      <span class="post-meta-item-icon">
+        <i class="far fa-file-word"></i>
+      </span>
+      <span class="post-meta-item-text">本文字数：</span>
+      <span>11k</span>
+    </span>
+    <span class="post-meta-item" title="阅读时长">
+      <span class="post-meta-item-icon">
+        <i class="far fa-clock"></i>
+      </span>
+      <span class="post-meta-item-text">阅读时长 &asymp;</span>
+      <span>10 分钟</span>
+    </span>
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p><strong>系列第一篇</strong>：<a target="_blank" rel="noopener" href="https://izsk.me/2026/12/24/AI-Infra-ACS-IOMMU-Part1-Mechanism/">《PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制》</a></p>
+<p>原理在上一篇。本文只讲<strong>怎么做</strong>：一串命令、几张判据表、一套实验矩阵、五个修复方案。</p>
+<p>所有带宽数字均为<strong>参考值</strong>（PCIe Gen4&#x2F;Gen5 链路理论值 + 社区实测），<strong>必须你用自己机器实测校准</strong>。</p>
+</blockquote>
+<hr>
+<span id="more"></span>
+
+<h2 id="0-排查流程总览"><a href="#0-排查流程总览" class="headerlink" title="0. 排查流程总览"></a>0. 排查流程总览</h2><figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">① 确认拓扑           nvidia-smi topo -m</span><br><span class="line">② 确认 P2P 能力      nvidia-smi topo -p2p r/w , p2pBandwidthLatencyTest</span><br><span class="line">③ 看 ACS 使能        lspci -vvv | grep ACSCtl</span><br><span class="line">④ 看 IOMMU 模式      /proc/cmdline, dmesg, /sys/kernel/iommu_groups</span><br><span class="line">⑤ 看 NCCL 实际路径   NCCL_DEBUG=INFO</span><br><span class="line">⑥ 量化               nccl-tests (用 busbw), nvbandwidth</span><br><span class="line">⑦ 修复（三选一）     BIOS / 内核参数 / NCCL 环境变量</span><br><span class="line">⑧ 复测 + 回归</span><br></pre></td></tr></table></figure>
+
+<p>每一步都会给出「期望输出」和「判定规则」。</p>
+<hr>
+<h2 id="1-第①步：拓扑"><a href="#1-第①步：拓扑" class="headerlink" title="1. 第①步：拓扑"></a>1. 第①步：拓扑</h2><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">nvidia-smi topo -m</span><br></pre></td></tr></table></figure>
+
+<p>输出样例：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">        GPU0    GPU1    GPU2    GPU3    GPU4    GPU5    GPU6    GPU7    NIC0</span><br><span class="line">GPU0     X      PIX     PXB     PXB     SYS     SYS     SYS     SYS     PIX</span><br><span class="line">GPU1    PIX      X      PXB     PXB     SYS     SYS     SYS     SYS     PIX</span><br><span class="line">GPU2    PXB     PXB      X      PIX     SYS     SYS     SYS     SYS     PXB</span><br><span class="line">...</span><br><span class="line">GPU4    SYS     SYS     SYS     SYS      X      PIX     PIX     PIX     SYS</span><br></pre></td></tr></table></figure>
+
+<p><strong>判定规则</strong>（符号含义见第一篇第 2 节）：</p>
+<table>
+<thead>
+<tr>
+<th>情况</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>全部 <code>NV#</code></td>
+<td>走 NVLink，<strong>本篇不适用</strong>，停止排查</td>
+</tr>
+<tr>
+<td>有 <code>PIX</code> &#x2F; <code>PXB</code></td>
+<td>存在 switch 内部转发的可能 → <strong>继续第 ② 步</strong></td>
+</tr>
+<tr>
+<td>只有 <code>PHB</code> &#x2F; <code>SYS</code></td>
+<td>P2P 本来就要过 RC → ACS 影响小；但仍要看 IOMMU</td>
+</tr>
+</tbody></table>
+<p><strong>关键提醒</strong>：<code>topo -m</code> 只反映物理拓扑，<strong>不能</strong>回答“P2P 实际走哪条路”。</p>
+<hr>
+<h2 id="2-第②步：P2P-能力"><a href="#2-第②步：P2P-能力" class="headerlink" title="2. 第②步：P2P 能力"></a>2. 第②步：P2P 能力</h2><h3 id="2-1-nvidia-smi-topo-p2p-r-x2F-p2p-w"><a href="#2-1-nvidia-smi-topo-p2p-r-x2F-p2p-w" class="headerlink" title="2.1 nvidia-smi topo -p2p r &#x2F; -p2p w"></a>2.1 <code>nvidia-smi topo -p2p r</code> &#x2F; <code>-p2p w</code></h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">nvidia-smi topo -p2p r     <span class="comment"># P2P 读能力矩阵</span></span><br><span class="line">nvidia-smi topo -p2p w     <span class="comment"># P2P 写能力矩阵</span></span><br></pre></td></tr></table></figure>
+
+<p>输出样例：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">        GPU0    GPU1    GPU2    GPU3</span><br><span class="line">GPU0     X      OK      OK      OK</span><br><span class="line">GPU1    OK       X      OK      OK</span><br><span class="line">GPU2    OK      OK       X      OK</span><br><span class="line">GPU3    OK      OK      OK       X</span><br></pre></td></tr></table></figure>
+
+<p><strong>判定规则</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>输出</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>OK</code></td>
+<td>P2P 读写能力<strong>在驱动层面被报告为可用</strong></td>
+</tr>
+<tr>
+<td><code>X</code></td>
+<td>不支持（或自身对角）</td>
+</tr>
+<tr>
+<td>其它（视版本，如 <code>NS</code> &#x2F; <code>N/A</code>）</td>
+<td>不支持 &#x2F; 不适用</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p><strong>这是最重要的陷阱</strong>：<code>-p2p r</code> 返回 <code>OK</code> <strong>不代表</strong>流量走了 switch 内部。<br>它只说明驱动认为 P2P 可用（<code>cudaDeviceCanAccessPeer</code> 会给 1）。<br>ACS 重定向时它<strong>仍然返回 OK</strong>，但底层绕 RC。所以你还得看第 ③ 步。</p>
+</blockquote>
+<h3 id="2-2-用-CUDA-API-验证（可选，写个小测试）"><a href="#2-2-用-CUDA-API-验证（可选，写个小测试）" class="headerlink" title="2.2 用 CUDA API 验证（可选，写个小测试）"></a>2.2 用 CUDA API 验证（可选，写个小测试）</h3><figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line">// p2p_check.cu — 打印所有 GPU 对的 cudaDeviceCanAccessPeer</span><br><span class="line">#include &lt;cstdio&gt;</span><br><span class="line">#include &lt;cuda_runtime.h&gt;</span><br><span class="line"></span><br><span class="line">int main() &#123;</span><br><span class="line">  int n = 0;</span><br><span class="line">  cudaGetDeviceCount(&amp;n);</span><br><span class="line">  for (int i = 0; i &lt; n; ++i) &#123;</span><br><span class="line">    for (int j = 0; j &lt; n; ++j) &#123;</span><br><span class="line">      if (i == j) continue;</span><br><span class="line">      int can = 0;</span><br><span class="line">      cudaDeviceCanAccessPeer(&amp;can, i, j);</span><br><span class="line">      printf(&quot;GPU%d -&gt; GPU%d : %s\n&quot;, i, j, can ? &quot;YES&quot; : &quot;no&quot;);</span><br><span class="line">    &#125;</span><br><span class="line">  &#125;</span><br><span class="line">  return 0;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">nvcc -O2 p2p_check.cu -o p2p_check &amp;&amp; ./p2p_check</span><br></pre></td></tr></table></figure>
+
+<h3 id="2-3-p2pBandwidthLatencyTest（能力-→-带宽）"><a href="#2-3-p2pBandwidthLatencyTest（能力-→-带宽）" class="headerlink" title="2.3 p2pBandwidthLatencyTest（能力 → 带宽）"></a>2.3 <code>p2pBandwidthLatencyTest</code>（能力 → 带宽）</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># CUDA sample，通常路径 $CUDA_HOME/extras/demo_suite/p2pBandwidthLatencyTest</span></span><br><span class="line">./p2pBandwidthLatencyTest</span><br></pre></td></tr></table></figure>
+
+<p>输出里重点关注两张表：<code>Unidirectional P2P=Enabled Bandwidth Matrix</code> 与<br><code>Bidirectional P2P=Enabled Bandwidth Matrix</code>。</p>
+<p>判定（参考值，PCIe Gen4 x16）：</p>
+<table>
+<thead>
+<tr>
+<th>路径</th>
+<th>单向带宽（GB&#x2F;s，参考）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>switch 内部 P2P（ACS 关）</td>
+<td>20-25</td>
+</tr>
+<tr>
+<td>绕 RC（ACS 开）</td>
+<td>8-12</td>
+</tr>
+<tr>
+<td>SHM（无 P2P）</td>
+<td>8-12</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="3-第③步：ACS-使能-——-这才是关键"><a href="#3-第③步：ACS-使能-——-这才是关键" class="headerlink" title="3. 第③步：ACS 使能 —— 这才是关键"></a>3. 第③步：ACS 使能 —— 这才是关键</h2><h3 id="3-1-先看-GPU，再看-switch-端口"><a href="#3-1-先看-GPU，再看-switch-端口" class="headerlink" title="3.1 先看 GPU，再看 switch 端口"></a>3.1 先看 GPU，再看 switch 端口</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 列出所有 NVIDIA GPU 的 BDF</span></span><br><span class="line">nvidia-smi --query-gpu=index,pci.bus_id --format=csv</span><br><span class="line"></span><br><span class="line"><span class="comment"># 对每个 GPU 看 ACS capability</span></span><br><span class="line"><span class="keyword">for</span> bdf <span class="keyword">in</span> $(nvidia-smi --query-gpu=pci.bus_id --format=csv,noheader); <span class="keyword">do</span></span><br><span class="line">  <span class="built_in">echo</span> <span class="string">&quot;=== <span class="variable">$bdf</span> ===&quot;</span></span><br><span class="line">  lspci -vvv -s <span class="string">&quot;<span class="variable">$bdf</span>&quot;</span> 2&gt;/dev/null | grep -A4 -i <span class="string">&quot;Access Control Services&quot;</span></span><br><span class="line"><span class="keyword">done</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>但 ACS 的关键位通常不在 GPU 上，而在 PCIe switch 的端口上</strong>：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 找到 PCIe switch 的 upstream / downstream ports</span></span><br><span class="line">lspci -D | grep -iE <span class="string">&#x27;pcie.*switch|bridge.*pcie|PCIe Switch&#x27;</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 对每个 switch port 看 ACS</span></span><br><span class="line"><span class="keyword">for</span> bdf <span class="keyword">in</span> $(lspci -D | grep -iE <span class="string">&#x27;switch|pcie.*bridge&#x27;</span> | awk <span class="string">&#x27;&#123;print $1&#125;&#x27;</span>); <span class="keyword">do</span></span><br><span class="line">  <span class="built_in">echo</span> <span class="string">&quot;=== <span class="variable">$bdf</span> ===&quot;</span></span><br><span class="line">  lspci -vvv -s <span class="string">&quot;<span class="variable">$bdf</span>&quot;</span> 2&gt;/dev/null | grep -A4 -i <span class="string">&quot;Access Control Services&quot;</span></span><br><span class="line"><span class="keyword">done</span></span><br></pre></td></tr></table></figure>
+
+<h3 id="3-2-一键扫描脚本"><a href="#3-2-一键扫描脚本" class="headerlink" title="3.2 一键扫描脚本"></a>3.2 一键扫描脚本</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#!/usr/bin/env bash</span></span><br><span class="line"><span class="comment"># scan_acs.sh — 扫所有带 ACS capability 的设备并标出 redirect 类位</span></span><br><span class="line"><span class="built_in">set</span> -u</span><br><span class="line"><span class="keyword">for</span> bdf <span class="keyword">in</span> $(lspci -D | awk <span class="string">&#x27;&#123;print $1&#125;&#x27;</span>); <span class="keyword">do</span></span><br><span class="line">  out=$(lspci -vvv -s <span class="string">&quot;<span class="variable">$bdf</span>&quot;</span> 2&gt;/dev/null)</span><br><span class="line">  <span class="keyword">if</span> <span class="built_in">echo</span> <span class="string">&quot;<span class="variable">$out</span>&quot;</span> | grep -q <span class="string">&quot;Access Control Services&quot;</span>; <span class="keyword">then</span></span><br><span class="line">    ctl=$(<span class="built_in">echo</span> <span class="string">&quot;<span class="variable">$out</span>&quot;</span> | grep -A4 <span class="string">&quot;Access Control Services&quot;</span> | grep <span class="string">&quot;ACSCtl:&quot;</span> | <span class="built_in">head</span> -1)</span><br><span class="line">    <span class="built_in">cap</span>=$(<span class="built_in">echo</span> <span class="string">&quot;<span class="variable">$out</span>&quot;</span> | grep -A4 <span class="string">&quot;Access Control Services&quot;</span> | grep <span class="string">&quot;ACSCap:&quot;</span> | <span class="built_in">head</span> -1)</span><br><span class="line">    <span class="comment"># 只打印“重定向类”位为 + 的设备</span></span><br><span class="line">    <span class="keyword">if</span> <span class="built_in">echo</span> <span class="string">&quot;<span class="variable">$ctl</span>&quot;</span> | grep -qE <span class="string">&#x27;ReqRedir\+|CmpltRedir\+|UpstreamFwd\+&#x27;</span>; <span class="keyword">then</span></span><br><span class="line">      <span class="built_in">echo</span> <span class="string">&quot;!!! <span class="variable">$bdf</span>&quot;</span></span><br><span class="line">      <span class="built_in">echo</span> <span class="string">&quot;    <span class="variable">$cap</span>&quot;</span></span><br><span class="line">      <span class="built_in">echo</span> <span class="string">&quot;    <span class="variable">$ctl</span>&quot;</span></span><br><span class="line">      lspci -s <span class="string">&quot;<span class="variable">$bdf</span>&quot;</span> | sed <span class="string">&#x27;s/^/    /&#x27;</span></span><br><span class="line">    <span class="keyword">fi</span></span><br><span class="line">  <span class="keyword">fi</span></span><br><span class="line"><span class="keyword">done</span></span><br></pre></td></tr></table></figure>
+
+<p>输出里出现 <code>!!!</code> 的行，就是候选的“ACS 重定向开启”的设备。</p>
+<h3 id="3-3-判据表"><a href="#3-3-判据表" class="headerlink" title="3.3 判据表"></a>3.3 判据表</h3><table>
+<thead>
+<tr>
+<th><code>ACSCtl</code> 位状态</th>
+<th>影响</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ReqRedir+</code> 或 <code>CmpltRedir+</code></td>
+<td><strong>危险</strong>：P2P 请求会被重定向到 root complex</td>
+</tr>
+<tr>
+<td><code>UpstreamFwd+</code></td>
+<td>禁止下游端口间直通</td>
+</tr>
+<tr>
+<td><code>EgressCtrl+</code></td>
+<td>细粒度控制，可能按端口禁用 P2P</td>
+</tr>
+<tr>
+<td>全部 <code>-</code></td>
+<td>该设备没有 P2P 重定向</td>
+</tr>
+<tr>
+<td>全部 <code>+</code></td>
+<td>全面开启</td>
+</tr>
+</tbody></table>
+<p><strong>记住两件事</strong>：</p>
+<ol>
+<li><code>ReqRedir</code> 和 <code>CmpltRedir</code> 要一起看，只关一个可能出更差的路由。</li>
+<li><code>ACSCap</code>（支持能力）与 <code>ACSCtl</code>（当前使能）不是一个字段，别读混。</li>
+</ol>
+<h3 id="3-4-怎么读-lspci-的真实输出（逐字段）"><a href="#3-4-怎么读-lspci-的真实输出（逐字段）" class="headerlink" title="3.4 怎么读 lspci 的真实输出（逐字段）"></a>3.4 怎么读 <code>lspci</code> 的真实输出（逐字段）</h3><figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">Capabilities: [220 v1] Access Control Services</span><br><span class="line">    ACSCap: SrcValid+ TransBlk+ ReqRedir+ CmpltRedir+ UpstreamFwd+ EgressCtrl+ DirectTrans+</span><br><span class="line">    ACSCtl: SrcValid- TransBlk- ReqRedir+ CmpltRedir+ UpstreamFwd+ EgressCtrl- DirectTrans-</span><br></pre></td></tr></table></figure>
+
+<ul>
+<li><code>ACSCap ... ReqRedir+</code> → 硬件支持请求重定向</li>
+<li><code>ACSCtl ... ReqRedir+</code> → <strong>当前开着</strong> ← 你要盯的就是这个</li>
+<li><code>DirectTrans-</code> → 没开“已翻译 P2P 直通”，没有 ATS 缓解</li>
+</ul>
+<hr>
+<h2 id="4-第④步：IOMMU-模式"><a href="#4-第④步：IOMMU-模式" class="headerlink" title="4. 第④步：IOMMU 模式"></a>4. 第④步：IOMMU 模式</h2><h3 id="4-1-三条命令定位当前模式"><a href="#4-1-三条命令定位当前模式" class="headerlink" title="4.1 三条命令定位当前模式"></a>4.1 三条命令定位当前模式</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1) 内核启动参数</span></span><br><span class="line"><span class="built_in">cat</span> /proc/cmdline</span><br><span class="line"></span><br><span class="line"><span class="comment"># 2) 内核日志里 IOMMU 的启用情况</span></span><br><span class="line">dmesg | grep -iE <span class="string">&#x27;iommu|DMAR|AMD-Vi|SMMU|VT-d&#x27;</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 3) 存在的 IOMMU 实例与分组</span></span><br><span class="line"><span class="built_in">ls</span> /sys/class/iommu/</span><br><span class="line"><span class="built_in">ls</span> /sys/kernel/iommu_groups/ 2&gt;/dev/null | <span class="built_in">head</span></span><br></pre></td></tr></table></figure>
+
+<h3 id="4-2-判定表"><a href="#4-2-判定表" class="headerlink" title="4.2 判定表"></a>4.2 判定表</h3><table>
+<thead>
+<tr>
+<th>观察</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>dmesg</code> 无 IOMMU 相关行</td>
+<td>IOMMU 未启用（BIOS 关或内核未开）</td>
+</tr>
+<tr>
+<td><code>DMAR: IOMMU enabled</code></td>
+<td>Intel VT-d 启用</td>
+</tr>
+<tr>
+<td><code>AMD-Vi: ... enabled</code></td>
+<td>AMD-Vi 启用</td>
+</tr>
+<tr>
+<td><code>/proc/cmdline</code> 含 <code>iommu=pt</code> 或 <code>iommu.passthrough=1</code></td>
+<td>passthrough 模式</td>
+</tr>
+<tr>
+<td><code>/proc/cmdline</code> 含 <code>intel_iommu=on</code> 但<strong>不含</strong> <code>iommu=pt</code></td>
+<td>translation 模式</td>
+</tr>
+<tr>
+<td><code>/proc/cmdline</code> 含 <code>iommu=off</code></td>
+<td>关闭</td>
+</tr>
+</tbody></table>
+<h3 id="4-3-看某个-GPU-属于哪个-IOMMU-group"><a href="#4-3-看某个-GPU-属于哪个-IOMMU-group" class="headerlink" title="4.3 看某个 GPU 属于哪个 IOMMU group"></a>4.3 看某个 GPU 属于哪个 IOMMU group</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">for</span> bdf <span class="keyword">in</span> $(nvidia-smi --query-gpu=pci.bus_id --format=csv,noheader); <span class="keyword">do</span></span><br><span class="line">  dev=<span class="string">&quot;/sys/bus/pci/devices/<span class="variable">$&#123;bdf&#125;</span>&quot;</span></span><br><span class="line">  grp=$(<span class="built_in">readlink</span> <span class="string">&quot;<span class="variable">$dev</span>/iommu_group&quot;</span> 2&gt;/dev/null | awk -F/ <span class="string">&#x27;&#123;print $NF&#125;&#x27;</span>)</span><br><span class="line">  <span class="built_in">echo</span> <span class="string">&quot;<span class="variable">$bdf</span> -&gt; iommu_group=<span class="variable">$&#123;grp:-none&#125;</span>&quot;</span></span><br><span class="line"><span class="keyword">done</span></span><br></pre></td></tr></table></figure>
+
+<p>同一个 IOMMU group 里的设备不能分配给不同的虚拟机。这属于虚拟化话题，与本文关系不大，但排查时会有用。</p>
+<h3 id="4-4-驱动模块检查"><a href="#4-4-驱动模块检查" class="headerlink" title="4.4 驱动模块检查"></a>4.4 驱动模块检查</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">lsmod | grep -iE <span class="string">&#x27;nvidia_peermem|nvidia_p2p|vfio&#x27;</span></span><br><span class="line">modinfo nvidia_peermem 2&gt;/dev/null | <span class="built_in">head</span> -5</span><br></pre></td></tr></table></figure>
+
+<h3 id="4-5-组合定位表"><a href="#4-5-组合定位表" class="headerlink" title="4.5 组合定位表"></a>4.5 组合定位表</h3><table>
+<thead>
+<tr>
+<th>内核参数</th>
+<th>模式</th>
+<th>对 P2P（ACS 开着）的额外开销</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>intel_iommu=on</code> &#x2F; <code>amd_iommu=on</code> 且无 <code>iommu=pt</code></td>
+<td>translation</td>
+<td><strong>有</strong>：每笔要翻译</td>
+</tr>
+<tr>
+<td>同上 + <code>iommu=pt</code></td>
+<td>passthrough</td>
+<td>无（但路径仍绕 RC）</td>
+</tr>
+<tr>
+<td>均无</td>
+<td>关闭</td>
+<td>无（但路径仍绕 RC）</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="5-第⑤步：NCCL-实际走了哪条路"><a href="#5-第⑤步：NCCL-实际走了哪条路" class="headerlink" title="5. 第⑤步：NCCL 实际走了哪条路"></a>5. 第⑤步：NCCL 实际走了哪条路</h2><h3 id="5-1-命令"><a href="#5-1-命令" class="headerlink" title="5.1 命令"></a>5.1 命令</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,TOPOLOGY,GRAPH \</span><br><span class="line">  ./all_reduce_perf -b 8M -e 1G -f 2 -g 8</span><br></pre></td></tr></table></figure>
+
+<h3 id="5-2-两份日志对照"><a href="#5-2-两份日志对照" class="headerlink" title="5.2 两份日志对照"></a>5.2 两份日志对照</h3><p><strong>正常（走 P2P）</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">NCCL INFO Channel 00/00 : 0[0] -&gt; 1[1] via P2P/direct pointer</span><br><span class="line">NCCL INFO Channel 01/00 : 0[0] -&gt; 2[2] via P2P/direct pointer</span><br><span class="line">...</span><br><span class="line">NCCL INFO comm 0 rank 0 -1 [0] is SYS/PCI/0</span><br></pre></td></tr></table></figure>
+
+<p><strong>异常（退化）</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">NCCL INFO Channel 00/00 : 0[0] -&gt; 1[1] via shared memory</span><br><span class="line">NCCL INFO Channel 01/00 : 0[0] -&gt; 2[2] via shared memory</span><br></pre></td></tr></table></figure>
+
+<p><strong>另一种更隐蔽的异常（走了 P2P 但绕 RC）</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">NCCL INFO Channel 00/00 : 0[0] -&gt; 1[1] via P2P/direct pointer   ← 日志说 P2P</span><br></pre></td></tr></table></figure>
+
+<p>但 <code>nccl-tests</code> 的 busbw 只有 10-12 GB&#x2F;s（正常应 20-25）。</p>
+<h3 id="5-3-判据表"><a href="#5-3-判据表" class="headerlink" title="5.3 判据表"></a>5.3 判据表</h3><table>
+<thead>
+<tr>
+<th>NCCL 日志特征</th>
+<th>指向</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>via P2P/direct pointer</code> + busbw 正常</td>
+<td>无问题</td>
+</tr>
+<tr>
+<td><code>via P2P/direct pointer</code> + busbw 减半</td>
+<td><strong>ACS 重定向</strong>（还是走了 P2P，但绕 RC）</td>
+</tr>
+<tr>
+<td><code>via shared memory</code></td>
+<td><code>cudaDeviceCanAccessPeer</code> 返回 0（ACS 阻止 P2P，或 IOMMU 限制）</td>
+</tr>
+<tr>
+<td>全部 <code>via NET</code></td>
+<td>单机排障时属异常（应检查是否误设了 <code>NCCL_IB_DISABLE</code>）</td>
+</tr>
+<tr>
+<td>部分 channel 退化</td>
+<td>拓扑混插：跨 switch &#x2F; 跨 socket 的那部分受影响</td>
+</tr>
+</tbody></table>
+<p><strong>重点盯第三行与第二行</strong>：这两行是“<code>topo -m</code> 显示 PIX 但实际带宽低”的两种常见表现。</p>
+<hr>
+<h2 id="6-第⑥步：量化"><a href="#6-第⑥步：量化" class="headerlink" title="6. 第⑥步：量化"></a>6. 第⑥步：量化</h2><h3 id="6-1-三套工具的分工"><a href="#6-1-三套工具的分工" class="headerlink" title="6.1 三套工具的分工"></a>6.1 三套工具的分工</h3><table>
+<thead>
+<tr>
+<th>工具</th>
+<th>测什么</th>
+<th>依赖 NCCL</th>
+<th>适合定位</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>p2pBandwidthLatencyTest</code></td>
+<td>单对 GPU 的 P2P 原始带宽</td>
+<td>否</td>
+<td>判断 P2P 本身是否完好</td>
+</tr>
+<tr>
+<td><code>nvbandwidth</code></td>
+<td>P2P &#x2F; H2D &#x2F; D2H 更丰富的带宽</td>
+<td>否</td>
+<td>交叉验证</td>
+</tr>
+<tr>
+<td><code>nccl-tests</code></td>
+<td>集合通信端到端</td>
+<td>是</td>
+<td>看最终业务表现</td>
+</tr>
+</tbody></table>
+<h3 id="6-2-p2pBandwidthLatencyTest"><a href="#6-2-p2pBandwidthLatencyTest" class="headerlink" title="6.2 p2pBandwidthLatencyTest"></a>6.2 <code>p2pBandwidthLatencyTest</code></h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">./p2pBandwidthLatencyTest</span><br></pre></td></tr></table></figure>
+
+<p>看 <code>Unidirectional</code> &#x2F; <code>Bidirectional</code> 两张表里的数字，并与参考值对照：</p>
+<table>
+<thead>
+<tr>
+<th>路径（参考值）</th>
+<th>单向 GB&#x2F;s</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>switch 内部 P2P</td>
+<td>20-25</td>
+</tr>
+<tr>
+<td>绕 RC</td>
+<td>8-12</td>
+</tr>
+<tr>
+<td>SHM</td>
+<td>8-12</td>
+</tr>
+</tbody></table>
+<h3 id="6-3-nvbandwidth"><a href="#6-3-nvbandwidth" class="headerlink" title="6.3 nvbandwidth"></a>6.3 <code>nvbandwidth</code></h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">nvbandwidth -l                          <span class="comment"># 列出可用 test</span></span><br><span class="line">nvbandwidth -t device_to_device -i 0,1  <span class="comment"># 指定 GPU0 与 GPU1</span></span><br></pre></td></tr></table></figure>
+
+<h3 id="6-4-nccl-tests-与-busbw-公式"><a href="#6-4-nccl-tests-与-busbw-公式" class="headerlink" title="6.4 nccl-tests 与 busbw 公式"></a>6.4 <code>nccl-tests</code> 与 busbw 公式</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">./all_reduce_perf -b 8 -e 8G -f 2 -g 8</span><br></pre></td></tr></table></figure>
+
+<p><strong>必须用 <code>busbw</code> 和链路峰值比</strong>，而不是 <code>algbw</code>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">all_reduce:      busbw = algbw × 2 × (n-1) / n</span><br><span class="line">all_gather:      busbw = algbw × (n-1) / n</span><br><span class="line">reduce_scatter:  busbw = algbw × (n-1) / n</span><br><span class="line">all_to_all:      busbw = algbw × (n-1) / n</span><br></pre></td></tr></table></figure>
+
+<p>（<code>n</code> &#x3D; rank 数。<code>algbw</code> 是每个 rank 的私有 buffer 吞吐，不是总带宽。）</p>
+<p><strong>为什么不能拿 algbw 直接比峰值</strong>：<br><code>algbw</code> 只有 <code>busbw</code> 的约一半（all_reduce 时 <code>algbw = busbw × n / (2(n-1))</code>）。<br>用 algbw 比峰值会得出“带宽正常”的假结论。</p>
+<h3 id="6-5-关于-4KB-vs-2MB-页（能查的）"><a href="#6-5-关于-4KB-vs-2MB-页（能查的）" class="headerlink" title="6.5 关于 4KB vs 2MB 页（能查的）"></a>6.5 关于 4KB vs 2MB 页（能查的）</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 系统默认的 transparent hugepage 配置</span></span><br><span class="line"><span class="built_in">cat</span> /sys/kernel/mm/transparent_hugepage/enabled</span><br><span class="line"><span class="comment"># 看 pinned memory 附近是否有 2MB 映射（需要工具，如 mmap 后查 /proc/self/maps）</span></span><br></pre></td></tr></table></figure>
+
+<p>这块属于“确认 IOMMU 翻译压力”的进阶，日常排查先看 IOTLB 指标（需要 perf&#x2F;Intel VT-d<br>相关工具），不在本文主线。</p>
+<hr>
+<h2 id="7-实验矩阵：把-ACS-和-IOMMU-拆开验证"><a href="#7-实验矩阵：把-ACS-和-IOMMU-拆开验证" class="headerlink" title="7. 实验矩阵：把 ACS 和 IOMMU 拆开验证"></a>7. 实验矩阵：把 ACS 和 IOMMU 拆开验证</h2><h3 id="7-1-3×3-设计"><a href="#7-1-3×3-设计" class="headerlink" title="7.1 3×3 设计"></a>7.1 3×3 设计</h3><table>
+<thead>
+<tr>
+<th></th>
+<th>IOMMU off</th>
+<th>IOMMU&#x3D;pt</th>
+<th>IOMMU&#x3D;translation</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>ACS on</strong></td>
+<td>基线（可能被 BIOS 强制）</td>
+<td>常见默认</td>
+<td>常见默认</td>
+</tr>
+<tr>
+<td><strong>ACS off（BIOS）</strong></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><strong>ACS off（<code>disable_acs_redir</code>）</strong></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+</tbody></table>
+<h3 id="7-2-操作纪律"><a href="#7-2-操作纪律" class="headerlink" title="7.2 操作纪律"></a>7.2 操作纪律</h3><ul>
+<li><strong>每次只改一个变量</strong>，重启，再测。</li>
+<li>记录每项：内核参数、BIOS 选项、<code>topo -m</code> 符号、<code>topo -p2p r</code>、NCCL 日志路径、p2p bw、nccl busbw。</li>
+<li>部分组合不可达（BIOS 关 ACS 后运行时回不来）→ 标注清楚。</li>
+</ul>
+<h3 id="7-3-记录表模板"><a href="#7-3-记录表模板" class="headerlink" title="7.3 记录表模板"></a>7.3 记录表模板</h3><table>
+<thead>
+<tr>
+<th>实验</th>
+<th>内核参数</th>
+<th>BIOS ACS</th>
+<th>topo 符号</th>
+<th><code>topo -p2p r</code></th>
+<th>NCCL 路径</th>
+<th>p2p bw</th>
+<th>busbw</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>E0</td>
+<td>默认</td>
+<td>默认</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>E1</td>
+<td><code>pci=disable_acs_redir=...</code></td>
+<td>默认</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>E2</td>
+<td><code>iommu=pt</code></td>
+<td>默认</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>E3</td>
+<td><code>iommu=pt</code> + <code>disable_acs_redir</code></td>
+<td>默认</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>E4</td>
+<td>E3</td>
+<td>ACS off</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="8-修复方案（按侵入性从低到高）"><a href="#8-修复方案（按侵入性从低到高）" class="headerlink" title="8. 修复方案（按侵入性从低到高）"></a>8. 修复方案（按侵入性从低到高）</h2><h3 id="8-1-方案一：内核参数-pci-disable-acs-redir-（最推荐）"><a href="#8-1-方案一：内核参数-pci-disable-acs-redir-（最推荐）" class="headerlink" title="8.1 方案一：内核参数 pci=disable_acs_redir=（最推荐）"></a>8.1 方案一：内核参数 <code>pci=disable_acs_redir=</code>（最推荐）</h3><p><strong>要点</strong>：</p>
+<ol>
+<li>需要 Linux <strong>5.9+</strong></li>
+<li>参数值是 <strong>PCIe switch 的端口 BDF</strong>，不是 GPU 的 BDF</li>
+<li>可逗号列多个 BDF</li>
+</ol>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1) 找到 switch 的 upstream / downstream port BDF</span></span><br><span class="line">lspci -D | grep -iE <span class="string">&#x27;switch|pcie.*bridge&#x27;</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2) 编辑 GRUB</span></span><br><span class="line"><span class="comment"># Debian / Ubuntu: /etc/default/grub</span></span><br><span class="line">GRUB_CMDLINE_LINUX=<span class="string">&quot;... pci=disable_acs_redir=0000:3b:00.0,0000:5e:00.0&quot;</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 3) 更新 GRUB 并重启</span></span><br><span class="line">update-grub &amp;&amp; reboot                       <span class="comment"># Debian / Ubuntu</span></span><br><span class="line">grub2-mkconfig -o /boot/grub2/grub.cfg &amp;&amp; reboot   <span class="comment"># RHEL / CentOS / Rocky</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 4) 验证（重启后）</span></span><br><span class="line">dmesg | grep -iE <span class="string">&#x27;acs|disable_acs&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>注意语义</strong>：它禁用的是 ACS 的 <strong>redirect 类</strong>子功能（ReqRedir、CmpltRedir、UpstreamFwd、EgressCtrl）。<br>不改变 Source Validation 等。</p>
+<h3 id="8-2-方案二：BIOS-关闭-ACS"><a href="#8-2-方案二：BIOS-关闭-ACS" class="headerlink" title="8.2 方案二：BIOS 关闭 ACS"></a>8.2 方案二：BIOS 关闭 ACS</h3><ul>
+<li>选项名各厂商不同（见第一篇 3.5 节）</li>
+<li><strong>风险提示</strong>：削弱虚拟化&#x2F;多租户隔离</li>
+<li>关完重启后<strong>回到第 ③ 步</strong>用 <code>lspci</code> 确认 <code>ACSCtl</code> 位真的从 <code>+</code> 变成 <code>-</code></li>
+</ul>
+<h3 id="8-3-方案三：iommu-pt"><a href="#8-3-方案三：iommu-pt" class="headerlink" title="8.3 方案三：iommu=pt"></a>8.3 方案三：<code>iommu=pt</code></h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 已经是 intel_iommu=on / amd_iommu=on 的情况下加 pt</span></span><br><span class="line">GRUB_CMDLINE_LINUX=<span class="string">&quot;... intel_iommu=on iommu=pt&quot;</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>边界</strong>：只去掉“翻译”这一层，<strong>不解决 ACS 绕 RC</strong>。<br>在 ACS 仍然开着时，它只能把带宽从 8-10 提到 10-12（参考值），<br>不会回到 20-25。</p>
+<h3 id="8-4-方案四：NCCL-侧"><a href="#8-4-方案四：NCCL-侧" class="headerlink" title="8.4 方案四：NCCL 侧"></a>8.4 方案四：NCCL 侧</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># P2P 拓扑门槛：只在拓扑距离足够近时才用 P2P</span></span><br><span class="line">NCCL_P2P_LEVEL=PXB ./all_reduce_perf ...</span><br><span class="line"></span><br><span class="line"><span class="comment"># 某些拓扑下强制关 P2P 反而略快（临时缓解，不是解法）</span></span><br><span class="line">NCCL_P2P_DISABLE=1 ./all_reduce_perf ...</span><br><span class="line"></span><br><span class="line"><span class="comment"># 较新 NCCL 版本：用 DMA-BUF 做 P2P</span></span><br><span class="line">NCCL_DMABUF_ENABLE=1 ./all_reduce_perf ...</span><br></pre></td></tr></table></figure>
+
+<p><strong>关于 <code>NCCL_P2P_LEVEL</code> 的选择</strong>：<br>它是“最小允许的拓扑距离”。取值从近到远：<code>LOC</code> &lt; <code>NVL</code> &lt; <code>PIX</code> &lt; <code>PXB</code> &lt; <code>PHB</code> &lt; <code>SYS</code>。<br>设成 <code>PIX</code> 意味着“只有 PIX 或更近才用 P2P”。<br>如果 <code>topo -m</code> 显示 PIX 但 ACS 在重定向，设 <code>PIX</code> <strong>没有用</strong><br>（因为拓扑距离上它确实满足 PIX），此时必须修 ACS。</p>
+<h3 id="8-5-方案五：拓扑与部署优化"><a href="#8-5-方案五：拓扑与部署优化" class="headerlink" title="8.5 方案五：拓扑与部署优化"></a>8.5 方案五：拓扑与部署优化</h3><ul>
+<li>把需要高频通信的 GPU 放到<strong>同一个 PCIe switch 下</strong></li>
+<li>避免把跨 socket（<code>SYS</code>）的 GPU 分到同一个通信组</li>
+<li>用 <code>CUDA_VISIBLE_DEVICES</code> 控制可见卡，用 <code>numactl --cpunodebind</code> 绑核</li>
+<li>调整 <code>NCCL_BUFFSIZE</code>（默认 4MB），在有大量小消息时减少 DMA 开销</li>
+</ul>
+<hr>
+<h2 id="9-三个案例剧本"><a href="#9-三个案例剧本" class="headerlink" title="9. 三个案例剧本"></a>9. 三个案例剧本</h2><h3 id="案例-A：PIX-但-busbw-只有-11-GB-x2F-s"><a href="#案例-A：PIX-但-busbw-只有-11-GB-x2F-s" class="headerlink" title="案例 A：PIX 但 busbw 只有 11 GB&#x2F;s"></a>案例 A：<code>PIX</code> 但 busbw 只有 11 GB&#x2F;s</h3><p><strong>症状</strong>：<code>nvidia-smi topo -m</code> 显示 PIX，NCCL 日志 <code>via P2P/direct pointer</code>，busbw 10-12。</p>
+<p><strong>剧本</strong>：</p>
+<ol>
+<li><code>nvidia-smi topo -p2p r</code> → <code>OK</code>（说明驱动认为 P2P 可用）</li>
+<li><code>scan_acs.sh</code> → 发现 PCIe switch 的 downstream port 上 <code>ACSCtl: ReqRedir+ CmpltRedir+</code></li>
+<li><code>cat /proc/cmdline</code> → <code>intel_iommu=on</code>（无 <code>iommu=pt</code>）</li>
+<li><code>dmesg | grep -i DMAR</code> → <code>DMAR: IOMMU enabled</code></li>
+<li>结论：<strong>ACS 重定向 + IOMMU translation，双重打击</strong></li>
+</ol>
+<p><strong>修复</strong>：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">GRUB_CMDLINE_LINUX=<span class="string">&quot;... intel_iommu=on iommu=pt pci=disable_acs_redir=0000:3b:00.0,0000:5e:00.0&quot;</span></span><br><span class="line">update-grub &amp;&amp; reboot</span><br></pre></td></tr></table></figure>
+
+<p><strong>复测</strong>：busbw 从 ~11 回到 ~22。</p>
+<h3 id="案例-B：VM-直通，P2P-完全不可用"><a href="#案例-B：VM-直通，P2P-完全不可用" class="headerlink" title="案例 B：VM 直通，P2P 完全不可用"></a>案例 B：VM 直通，P2P 完全不可用</h3><p><strong>症状</strong>：<code>cudaDeviceCanAccessPeer</code> 全返回 0，NCCL 全 <code>via shared memory</code>。</p>
+<p><strong>剧本</strong>：</p>
+<ol>
+<li><code>scan_acs.sh</code> → ACS 全开，且这台机器是 <strong>VM 直通 &#x2F; SR-IOV 环境</strong></li>
+<li>结论：<strong>ACS 是虚拟化隔离必需，不能关</strong></li>
+</ol>
+<p><strong>结论</strong>：这不是“故障”，是设计取舍。可行方向：</p>
+<ul>
+<li>在 VM 内用 <code>NCCL_P2P_DISABLE=1</code> 明确走 SHM &#x2F; RDMA</li>
+<li>用 SR-IOV vGPU 拓扑重新规划</li>
+<li>如果业务需要 P2P，搬到裸金属</li>
+</ul>
+<p><strong>这个案例的价值</strong>：不是所有“带宽低”都能靠改配置解决，<br><strong>先判断自己有没有资格关 ACS</strong>。</p>
+<h3 id="案例-C：iommu-pt-已设，带宽仍差"><a href="#案例-C：iommu-pt-已设，带宽仍差" class="headerlink" title="案例 C：iommu=pt 已设，带宽仍差"></a>案例 C：<code>iommu=pt</code> 已设，带宽仍差</h3><p><strong>症状</strong>：<code>iommu=pt</code> 已设、ACS 已关，busbw 只是略微改善。</p>
+<p><strong>剧本</strong>：</p>
+<ol>
+<li><code>nvidia-smi topo -m</code> → 部分 GPU 是 <code>SYS</code>（跨 socket）</li>
+<li>确认：<strong>瓶颈是 UPI &#x2F; Infinity Fabric，不是 ACS</strong></li>
+<li>恢复：把通信组限制在同一 socket 的卡上（<code>CUDA_VISIBLE_DEVICES</code> + 绑核）</li>
+</ol>
+<hr>
+<h2 id="10-修复后的验证清单"><a href="#10-修复后的验证清单" class="headerlink" title="10. 修复后的验证清单"></a>10. 修复后的验证清单</h2><ul>
+<li><input disabled="" type="checkbox"> <code>lspci -vvv</code> 里 ACS 关键位：<code>ReqRedir-</code>、<code>CmpltRedir-</code></li>
+<li><input disabled="" type="checkbox"> <code>dmesg | grep -iE &#39;acs|disable_acs&#39;</code> 有预期日志</li>
+<li><input disabled="" type="checkbox"> <code>nvidia-smi topo -p2p r</code> 矩阵正常</li>
+<li><input disabled="" type="checkbox"> <code>p2pBandwidthLatencyTest</code> 恢复到 20-25 GB&#x2F;s 量级（参考）</li>
+<li><input disabled="" type="checkbox"> <code>nccl-tests</code> busbw 达到预期</li>
+<li><input disabled="" type="checkbox"> <code>NCCL_DEBUG=INFO</code> 里 <code>via P2P/direct pointer</code></li>
+<li><input disabled="" type="checkbox"> 回归：多节点作业、健康检查通过</li>
+<li><input disabled="" type="checkbox"> <strong>安全确认</strong>：确认该机器的租户&#x2F;虚拟化状态允许关闭 ACS</li>
+</ul>
+<hr>
+<h2 id="11-附录"><a href="#11-附录" class="headerlink" title="11. 附录"></a>11. 附录</h2><h3 id="附录-A：命令速查卡"><a href="#附录-A：命令速查卡" class="headerlink" title="附录 A：命令速查卡"></a>附录 A：命令速查卡</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 拓扑</span></span><br><span class="line">nvidia-smi topo -m</span><br><span class="line">nvidia-smi topo -p2p r</span><br><span class="line">nvidia-smi topo -p2p w</span><br><span class="line"></span><br><span class="line"><span class="comment"># ACS</span></span><br><span class="line">lspci -vvv -s &lt;BDF&gt; | grep -A4 <span class="string">&quot;Access Control Services&quot;</span></span><br><span class="line">bash scan_acs.sh                     <span class="comment"># 见第 3.2 节</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># IOMMU</span></span><br><span class="line"><span class="built_in">cat</span> /proc/cmdline</span><br><span class="line">dmesg | grep -iE <span class="string">&#x27;iommu|DMAR|AMD-Vi&#x27;</span></span><br><span class="line"><span class="built_in">ls</span> /sys/class/iommu/</span><br><span class="line"><span class="built_in">ls</span> /sys/kernel/iommu_groups/</span><br><span class="line"></span><br><span class="line"><span class="comment"># 驱动模块</span></span><br><span class="line">lsmod | grep -iE <span class="string">&#x27;nvidia_peermem|nvidia_p2p|vfio&#x27;</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># P2P 能力</span></span><br><span class="line">./p2p_check</span><br><span class="line">./p2pBandwidthLatencyTest</span><br><span class="line">nvbandwidth -t device_to_device -i 0,1</span><br><span class="line"></span><br><span class="line"><span class="comment"># NCCL</span></span><br><span class="line">NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,TOPOLOGY,GRAPH ./all_reduce_perf -b 8M -e 1G -f 2 -g 8</span><br><span class="line">./all_reduce_perf -b 8 -e 8G -f 2 -g 8</span><br></pre></td></tr></table></figure>
+
+<h3 id="附录-B：内核参数与固件选项速查"><a href="#附录-B：内核参数与固件选项速查" class="headerlink" title="附录 B：内核参数与固件选项速查"></a>附录 B：内核参数与固件选项速查</h3><table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>intel_iommu=on</code></td>
+<td>内核</td>
+<td>开启 Intel VT-d</td>
+</tr>
+<tr>
+<td><code>amd_iommu=on</code></td>
+<td>内核</td>
+<td>开启 AMD-Vi</td>
+</tr>
+<tr>
+<td><code>iommu=pt</code></td>
+<td>内核</td>
+<td>passthrough 模式（需配合上面两个）</td>
+</tr>
+<tr>
+<td><code>iommu.passthrough=1</code></td>
+<td>内核（新版本）</td>
+<td>同上</td>
+</tr>
+<tr>
+<td><code>pci=disable_acs_redir=&lt;BDF,...&gt;</code></td>
+<td>内核（5.9+）</td>
+<td>禁用指定设备 ACS 重定向</td>
+</tr>
+<tr>
+<td><code>ACS Enable</code> &#x2F; <code>ACS Override</code></td>
+<td>BIOS</td>
+<td>硬件级关 ACS</td>
+</tr>
+<tr>
+<td><code>Above 4G Decoding</code></td>
+<td>BIOS</td>
+<td>≥64GB BAR 映射需要（相关但不是本文主题）</td>
+</tr>
+</tbody></table>
+<h3 id="附录-C：参考来源"><a href="#附录-C：参考来源" class="headerlink" title="附录 C：参考来源"></a>附录 C：参考来源</h3><ul>
+<li>PCIe Base Specification 的 <strong>Access Control Services</strong> 章节（ACSCap &#x2F; ACSCtl 位定义）</li>
+<li>Linux 内核参数文档：<code>Documentation/admin-guide/kernel-parameters.txt</code>（<code>pci=disable_acs_redir=</code>）</li>
+<li>内核提交：<em>PCI: Add pci&#x3D;disable_acs_redir&#x3D; kernel parameter</em></li>
+<li>NVIDIA NCCL 文档：Troubleshooting &#x2F; Environment Variables</li>
+<li>NVIDIA <code>nvidia-smi topo</code> 文档（<code>PIX/PXB/PHB/SYS/NV#</code> 定义）</li>
+<li>NVIDIA GPUDirect RDMA &#x2F; GPUDirect Storage 文档（ACS 与 P2P 的关系）</li>
+<li><code>p2pBandwidthLatencyTest</code>（CUDA samples）</li>
+<li><code>nvbandwidth</code>（NVIDIA）</li>
+<li><code>nccl-tests</code>（NVIDIA）</li>
+</ul>
+<h3 id="附录-D：术语表"><a href="#附录-D：术语表" class="headerlink" title="附录 D：术语表"></a>附录 D：术语表</h3><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>全称</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>BDF</td>
+<td>Bus:Device.Function</td>
+<td>PCI 设备的唯一标识（带 domain）</td>
+</tr>
+<tr>
+<td>RC</td>
+<td>Root Complex</td>
+<td>CPU 侧的 PCIe 根复合体</td>
+</tr>
+<tr>
+<td>TLP</td>
+<td>Transaction Layer Packet</td>
+<td>PCIe 事务层包</td>
+</tr>
+<tr>
+<td>Requester ID</td>
+<td>—</td>
+<td>发起 TLP 的设备标识</td>
+</tr>
+<tr>
+<td>ECAP</td>
+<td>Extended Capability</td>
+<td>配置空间的扩展能力</td>
+</tr>
+<tr>
+<td>ACS</td>
+<td>Access Control Services</td>
+<td>PCIe 访问控制服务</td>
+</tr>
+<tr>
+<td>IOVA</td>
+<td>I&#x2F;O Virtual Address</td>
+<td>设备看到的 DMA 地址</td>
+</tr>
+<tr>
+<td>IOTLB</td>
+<td>I&#x2F;O Translation Lookaside Buffer</td>
+<td>IOMMU 的翻译缓存</td>
+</tr>
+<tr>
+<td>ATS</td>
+<td>Address Translation Services</td>
+<td>设备端翻译缓存</td>
+</tr>
+<tr>
+<td>P2P</td>
+<td>Peer-to-Peer</td>
+<td>设备间直接 DMA</td>
+</tr>
+<tr>
+<td>SHM</td>
+<td>Shared Memory</td>
+<td>NCCL 通过主机内存中转的路径</td>
+</tr>
+<tr>
+<td>busbw &#x2F; algbw</td>
+<td>bus bandwidth &#x2F; algorithm bandwidth</td>
+<td>nccl-tests 的两个带宽指标</td>
+</tr>
+</tbody></table>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="reward-container">
+  <div>Buy Me a Coffee</div>
+  <button>
+    赞赏
+  </button>
+  <div class="post-reward">
+      <div>
+        <img src="/images/wechatpayme.png" alt="周淑科 微信">
+        <span>微信</span>
+      </div>
+      <div>
+        <img src="/images/alipayme.jpg" alt="周淑科 支付宝">
+        <span>支付宝</span>
+      </div>
+
+  </div>
+</div>
+
+          
+
+<div class="post-copyright">
+<ul>
+  <li class="post-copyright-author">
+      <strong>本文作者： </strong>周淑科
+  </li>
+  <li class="post-copyright-link">
+      <strong>本文链接：</strong>
+      <a href="https://zhoushuke.github.io/2026/12/24/AI-Infra-ACS-IOMMU-Part2-Practice/" title="ACS &#x2F; IOMMU 排查手册：从 lspci 到 nccl-tests 的定位与修复">https://zhoushuke.github.io/2026/12/24/AI-Infra-ACS-IOMMU-Part2-Practice/</a>
+  </li>
+  <li class="post-copyright-license">
+      <strong>版权声明： </strong>本站所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="noopener" target="_blank"><i class="fab fa-fw fa-creative-commons"></i>BY-NC-SA</a> 许可协议。转载请保留原文作者及链接！
+  </li>
+</ul>
+</div>
+
+          <div class="post-tags">
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/2026/12/24/AI-Infra-ACS-IOMMU-Part1-Mechanism/" rel="prev" title="PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制">
+                  <i class="fa fa-angle-left"></i> PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制
+                </a>
+            </div>
+            <div class="post-nav-item">
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">周淑科</span>
+  </div>
+<div class="wordcount">
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-chart-line"></i>
+    </span>
+      <span>站点总字数：</span>
+    <span title="站点总字数">1.1m</span>
+  </span>
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-coffee"></i>
+    </span>
+      <span>站点阅读时长 &asymp;</span>
+    <span title="站点阅读时长">17:20</span>
+  </span>
+</div>
+<div class="busuanzi-count">
+    <span class="post-meta-item" id="busuanzi_container_site_uv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-user"></i>
+      </span>
+      <span class="site-uv" title="总访客量">
+        <span id="busuanzi_value_site_uv"></span>
+      </span>
+    </span>
+    <span class="post-meta-item" id="busuanzi_container_site_pv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-eye"></i>
+      </span>
+      <span class="site-pv" title="总访问量">
+        <span id="busuanzi_value_site_pv"></span>
+      </span>
+    </span>
+</div>
+  <div class="powered-by">Powered by <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a>
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="back-to-top" role="button" aria-label="返回顶部">
+    <i class="fa fa-arrow-up fa-lg"></i>
+    <span>0%</span>
+  </div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/motion.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/hexo-generator-searchdb/1.4.1/search.js" integrity="sha256-1kfA5uHPf65M5cphT2dvymhkuyHPQp5A53EGZOnOLmc=" crossorigin="anonymous"></script>
+<script src="/js/third-party/search/local-search.js"></script>
+
+
+
+
+
+
+
+  
+  <script async src="https://cn.vercount.one/js"></script>
+
+
+
+
+
+</body>
+</html>

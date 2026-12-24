@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: dark)"><meta name="generator" content="Hexo 6.2.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+
+<link rel="stylesheet" href="/css/main.css">
+
+<link rel="stylesheet" href="https://fonts.loli.net/css?family=Lato:300,300italic,400,400italic,700,700italic%7CRoboto+Mono:300,300italic,400,400italic,700,700italic&display=swap&subset=latin,latin-ext">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" integrity="sha256-5eIC48iZUHmSlSUz9XtjRyK2mzQkHScZY1WdMaoz74E=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/3.1.1/animate.min.css" integrity="sha256-PR7ttpcvz8qrF57fur/yAx1qXMFJeJFiA6pSzWi0OIE=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"zhoushuke.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":true,"version":"8.21.1","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"copycode":{"enable":true,"style":"mac"},"fold":{"enable":true,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":false,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":false,"nav":null},"stickytabs":false,"motion":{"enable":true,"async":false,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"prism":false,"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"},"path":"/search.xml","localsearch":{"enable":true,"top_n_per_article":1,"unescape":false,"preload":false}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="本篇目标：区分按矩阵维度切分的 Tensor Parallel 与按层切分的 Pipeline Parallel，并解释通信发生在隐藏状态还是梯度上。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="PyTorch 模型训练系列 12 — Tensor Parallel 与 Pipeline Parallel">
+<meta property="og:url" content="https://zhoushuke.github.io/2026/12/13/12-tensor-pipeline-parallel/index.html">
+<meta property="og:site_name" content="Z.S.K.&#39;s Records">
+<meta property="og:description" content="本篇目标：区分按矩阵维度切分的 Tensor Parallel 与按层切分的 Pipeline Parallel，并解释通信发生在隐藏状态还是梯度上。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-13T13:55:00.000Z">
+<meta property="article:modified_time" content="2026-12-13T14:10:20.383Z">
+<meta property="article:author" content="周淑科">
+<meta property="article:tag" content="AI-Infra,PyTorch,Tensor-Parallel,Pipeline-Parallel">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://zhoushuke.github.io/2026/12/13/12-tensor-pipeline-parallel/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":"","permalink":"https://zhoushuke.github.io/2026/12/13/12-tensor-pipeline-parallel/","path":"2026/12/13/12-tensor-pipeline-parallel/","title":"PyTorch 模型训练系列 12 — Tensor Parallel 与 Pipeline Parallel"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>PyTorch 模型训练系列 12 — Tensor Parallel 与 Pipeline Parallel | Z.S.K.'s Records</title>
+  
+
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage" class="use-motion">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">Z.S.K.'s Records</p>
+      <i class="logo-line"></i>
+    </a>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+        <i class="fa fa-search fa-fw fa-lg"></i>
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="fa fa-home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/ZSK-Profile.pdf" rel="section"><i class="fa fa-user fa-fw"></i>简历</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="fa fa-tags fa-fw"></i>标签</a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="fa fa-th fa-fw"></i>分类</a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="fa fa-archive fa-fw"></i>归档</a></li><li class="menu-item menu-item-commonweal"><a href="/404.html" rel="section"><i class="fa fa-heartbeat fa-fw"></i>公益 404</a></li>
+      <li class="menu-item menu-item-search">
+        <a role="button" class="popup-trigger"><i class="fa fa-search fa-fw"></i>搜索
+        </a>
+      </li>
+  </ul>
+</nav>
+
+
+
+  <div class="search-pop-overlay">
+    <div class="popup search-popup">
+      <div class="search-header">
+        <span class="search-icon">
+          <i class="fa fa-search"></i>
+        </span>
+        <div class="search-input-container">
+          <input autocomplete="off" autocapitalize="off" maxlength="80"
+                placeholder="搜索..." spellcheck="false"
+                type="search" class="search-input">
+        </div>
+        <span class="popup-btn-close" role="button">
+          <i class="fa fa-times-circle"></i>
+        </span>
+      </div>
+      <div class="search-result-container">
+        <div class="search-result-icon">
+          <i class="fa fa-spinner fa-pulse fa-5x"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%A6%82%E5%BF%B5%E6%A6%82%E8%A7%88%EF%BC%9A%E5%89%8D%E7%BD%AE%E4%B8%8E%E8%BE%B9%E7%95%8C"><span class="nav-number">1.</span> <span class="nav-text">概念概览：前置与边界</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%9C%80%E5%B0%8F%E6%9C%BA%E5%88%B6%EF%BC%9A%E5%85%AC%E5%BC%8F%E4%B8%8E%E7%8A%B6%E6%80%81%E6%B5%81"><span class="nav-number">2.</span> <span class="nav-text">最小机制：公式与状态流</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E7%8E%B0%EF%BC%9A%E5%8F%AF%E8%BF%90%E8%A1%8C-toy"><span class="nav-number">3.</span> <span class="nav-text">实现：可运行 toy</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AE%9E%E9%AA%8C%E3%80%81%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5%E4%B8%8E%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.</span> <span class="nav-text">实验、失败注入与常见误区</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="nav-number">4.1.</span> <span class="nav-text">常见误区</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%A4%B1%E8%B4%A5%E6%B3%A8%E5%85%A5"><span class="nav-number">4.2.</span> <span class="nav-text">失败注入</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%AA%8C%E6%94%B6%E4%B8%8E%E4%B8%8B%E4%B8%80%E7%AF%87"><span class="nav-number">5.</span> <span class="nav-text">验收与下一篇</span></a></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+    <img class="site-author-image" itemprop="image" alt="周淑科"
+      src="/images/avatar.gif">
+  <p class="site-author-name" itemprop="name">周淑科</p>
+  <div class="site-description" itemprop="description">Better Later Than Never</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">32</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="cc-license animated" itemprop="license">
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" class="cc-opacity" rel="noopener" target="_blank"><img src="https://cdnjs.cloudflare.com/ajax/libs/creativecommons-vocabulary/2020.11.3/assets/license_badges/small/by_nc_sa.svg" alt="Creative Commons"></a>
+  </div>
+
+        </div>
+      </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://zhoushuke.github.io/2026/12/13/12-tensor-pipeline-parallel/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="周淑科">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="Z.S.K.'s Records">
+      <meta itemprop="description" content="Better Later Than Never">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="PyTorch 模型训练系列 12 — Tensor Parallel 与 Pipeline Parallel | Z.S.K.'s Records">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          PyTorch 模型训练系列 12 — Tensor Parallel 与 Pipeline Parallel
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+
+      <time title="创建时间：2026-12-13 21:55:00" itemprop="dateCreated datePublished" datetime="2026-12-13T21:55:00+08:00">2026-12-13</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/AI-Infra/" itemprop="url" rel="index"><span itemprop="name">AI-Infra</span></a>
+        </span>
+    </span>
+
+  
+    <span class="post-meta-item" title="阅读次数" id="busuanzi_container_page_pv">
+      <span class="post-meta-item-icon">
+        <i class="far fa-eye"></i>
+      </span>
+      <span class="post-meta-item-text">阅读次数：</span>
+      <span id="busuanzi_value_page_pv"></span>
+    </span>
+    <span class="post-meta-break"></span>
+    <span class="post-meta-item" title="本文字数">
+      <span class="post-meta-item-icon">
+        <i class="far fa-file-word"></i>
+      </span>
+      <span class="post-meta-item-text">本文字数：</span>
+      <span>3.2k</span>
+    </span>
+    <span class="post-meta-item" title="阅读时长">
+      <span class="post-meta-item-icon">
+        <i class="far fa-clock"></i>
+      </span>
+      <span class="post-meta-item-text">阅读时长 &asymp;</span>
+      <span>3 分钟</span>
+    </span>
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>本篇目标：区分按矩阵维度切分的 Tensor Parallel 与按层切分的 Pipeline Parallel，并解释通信发生在隐藏状态还是梯度上。</p>
+</blockquote>
+<span id="more"></span>
+
+<h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：理解 Linear $Y&#x3D;XW^\top+b$ 的行列形状，知道前向可拆成多个 micro-batch，完成 DDP 和 FSDP 基础。</p>
+<p>TP 把同一层的参数或计算切到多个设备；每个设备处理一部分矩阵，通信发生在特定张量维上。PP 把连续的层切到不同设备；通信主要发生在相邻 stage 的 activation 和梯度。</p>
+<p>CPU gloo 可验证 TP 的真实 <code>all_gather</code> 与 <code>all_reduce</code> 张量语义；真实 GPU&#x2F;NCCL、流水线多机和重叠调度仍需要硬件。</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>一个 Linear 的普通计算：</p>
+<p>$$<br>Y&#x3D;XW^\top+b<br>$$</p>
+<p>若按列切分输出特征，把权重切成 $W&#x3D;[W_1,W_2]$：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">X [B,T,C]</span><br><span class="line">W1 [C,C1], W2 [C,C2]</span><br><span class="line">Y1=XW1^T [B,T,C1]</span><br><span class="line">Y2=XW2^T [B,T,C2]</span><br><span class="line">Y=concat(Y1,Y2) [B,T,C]</span><br></pre></td></tr></table></figure>
+
+<p>这时每个 TP rank 保存局部参数和局部输出；下一层按行切分时需匹配输出分片。若计算分支需要完整结果，会使用 <code>all-gather</code>；每份输出已经进入下一层前再次切分时，也可能使用 <code>reduce-scatter</code> 或局部约定。</p>
+<p>Pipeline Parallel 按层切分：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">stage0: Embedding -&gt; layers 0..3</span><br><span class="line">stage1: layers 4..7</span><br><span class="line">stage2: layers 8..11</span><br><span class="line"></span><br><span class="line">forward:</span><br><span class="line">stage0 activ -&gt; stage1 -&gt; stage2 logits</span><br><span class="line">backward:</span><br><span class="line">stage2 grad -&gt; stage1 -&gt; stage0</span><br></pre></td></tr></table></figure>
+
+<p>每个 stage 保存：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">param shard [stage local]</span><br><span class="line">activation for backward [microbatch]</span><br><span class="line">input/output tensor buffer</span><br><span class="line">optimizer state [stage local]</span><br></pre></td></tr></table></figure>
+
+<p>1F1B 调度尽量让一个 microbatch 的 forward 与另一个的 backward 交错，降低必须保留的激活，代价是调度复杂度和通信依赖。</p>
+<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"><span class="keyword">import</span> tempfile</span><br><span class="line"><span class="keyword">import</span> torch.distributed <span class="keyword">as</span> dist</span><br><span class="line"><span class="keyword">import</span> torch.multiprocessing <span class="keyword">as</span> mp</span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">worker</span>(<span class="params">rank, world, init_method</span>):</span><br><span class="line">    dist.init_process_group(<span class="string">&quot;gloo&quot;</span>, init_method=init_method,</span><br><span class="line">                            rank=rank, world_size=world)</span><br><span class="line">    torch.manual_seed(<span class="number">12</span>)</span><br><span class="line">    x = torch.randn(<span class="number">2</span>,<span class="number">5</span>,<span class="number">8</span>)</span><br><span class="line">    w_full = torch.randn(<span class="number">6</span>,<span class="number">8</span>)</span><br><span class="line"></span><br><span class="line">    local_w = torch.chunk(w_full, world, dim=<span class="number">0</span>)[rank]</span><br><span class="line">    local_output = x @ local_w.T</span><br><span class="line">    gathered = [torch.empty_like(local_output) <span class="keyword">for</span> _ <span class="keyword">in</span> <span class="built_in">range</span>(world)]</span><br><span class="line">    dist.all_gather(gathered, local_output)</span><br><span class="line">    column_output = torch.cat(gathered, dim=-<span class="number">1</span>)</span><br><span class="line">    reference = x @ w_full.T</span><br><span class="line">    <span class="keyword">assert</span> torch.allclose(column_output, reference, atol=<span class="number">1e-5</span>, rtol=<span class="number">1e-5</span>)</span><br><span class="line"></span><br><span class="line">    x_local = torch.chunk(x, world, dim=-<span class="number">1</span>)[rank]</span><br><span class="line">    w_local = torch.chunk(w_full, world, dim=-<span class="number">1</span>)[rank]</span><br><span class="line">    row_partial = x_local @ w_local.T</span><br><span class="line">    dist.all_reduce(row_partial, op=dist.ReduceOp.SUM)</span><br><span class="line">    <span class="keyword">assert</span> torch.allclose(row_partial, reference, atol=<span class="number">1e-5</span>, rtol=<span class="number">1e-5</span>)</span><br><span class="line">    dist.barrier()</span><br><span class="line">    dist.destroy_process_group()</span><br><span class="line"></span><br><span class="line"><span class="keyword">if</span> __name__ == <span class="string">&quot;__main__&quot;</span>:</span><br><span class="line">    tmp = tempfile.mkdtemp(prefix=<span class="string">&quot;orca-c12-&quot;</span>)</span><br><span class="line">    store = tmp + <span class="string">&quot;/gloo-store&quot;</span></span><br><span class="line">    <span class="built_in">open</span>(store, <span class="string">&quot;wb&quot;</span>).close()</span><br><span class="line">    mp.spawn(worker, args=(<span class="number">2</span>, <span class="string">&quot;file://&quot;</span> + store),</span><br><span class="line">             nprocs=<span class="number">2</span>, join=<span class="literal">True</span>)</span><br></pre></td></tr></table></figure>
+
+<p><strong>预期输出</strong>：列并行的每 rank 局部输出为 <code>[2,5,3]</code>，gloo <code>all_gather</code> 拼接后为 <code>[2,5,6]</code>，与完整矩阵乘的最大误差约为 <code>4.77e-7</code>。行并行的局部部分再经 <code>all_reduce(SUM)</code> 得到完整 <code>[2,5,6]</code> 结果。本文验证的是 CPU gloo world_size&#x3D;2 的列聚合和行求和语义；未验证 NCCL send&#x2F;recv、GPU 显存、真实流水泡、带宽和多机拓扑。</p>
+<h2 id="实验、失败注入与常见误区"><a href="#实验、失败注入与常见误区" class="headerlink" title="实验、失败注入与常见误区"></a>实验、失败注入与常见误区</h2><h3 id="常见误区"><a href="#常见误区" class="headerlink" title="常见误区"></a>常见误区</h3><p><strong>常见误区</strong>：认为 TP 和 PP 都是把参数平均切分。TP 的切分约束由矩阵维度决定，PP 切的是连续层。二者可组合，但 rank 映射和收发顺序必须明确。</p>
+<p><strong>常见误区</strong>：只关注模型参数通信量。PP 的 activation 和 backward gradient 在相邻 stage 间传输，TP 常在 attention&#x2F;MLP 分支中做 collectives。通信和计算重叠结果取决于消息大小与带宽。</p>
+<h3 id="失败注入"><a href="#失败注入" class="headerlink" title="失败注入"></a>失败注入</h3><p>诊断注入：故意交换 stage0 和 stage1 的接收顺序，或让第二 microbatch 的梯度先到 stage0；观测是否出现空 activation、死锁或错误形状。不能把 CPU 单进程队列的成功当作 NCCL 通信成功。</p>
+<p>真实 GPU 验证至少记录：TP size、PP size、microbatch 数、stage 分配、每个 rank 收发 shape 和时间。硬件不可用时明确写“仅 toy；未验证 all-reduce&#x2F;all-gather&#x2F;send&#x2F;recv&#x2F;NCCL”的限制。</p>
+<h2 id="验收与下一篇"><a href="#验收与下一篇" class="headerlink" title="验收与下一篇"></a>验收与下一篇</h2><p>本篇可执行脚本：pytorch-training-code&#x2F;c12_tensor_pipeline_parallel.py</p>
+<p><strong>初学者停止检查</strong>：能画出 TP 权重切分和 PP stage 收发图；能指出哪些状态保存在参数上、哪些保存在 activation&#x2F;grad 上。</p>
+<p>完成标准：列出输入、局部权重、局部 activation、collective 和输出梯度的形状；CPU gloo world_size&#x3D;2 已验证列并行 <code>all_gather</code> 与行并行 <code>all_reduce</code>；真实 NCCL、多机带宽和Pipeline bubble只在CUDA&#x2F;NCCL环境中报告。</p>
+<p><strong>下一篇前置</strong>：理解并行布局后，进入 <a href="./13-parallel-layout.md">13 — DP&#x2F;TP&#x2F;PP&#x2F;EP&#x2F;CP 并行布局选择</a>。下一篇会解释 rank mapping 和组合并行约束。</p>
+<hr>
+<p><a href="./11-fsdp-zero.md">上一篇：FSDP&#x2F;ZeRO 显存切分</a></p>
+<p><a href="./13-parallel-layout.md">下一篇：DP&#x2F;TP&#x2F;PP&#x2F;EP&#x2F;CP 并行布局选择</a></p>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="reward-container">
+  <div>Buy Me a Coffee</div>
+  <button>
+    赞赏
+  </button>
+  <div class="post-reward">
+      <div>
+        <img src="/images/wechatpayme.png" alt="周淑科 微信">
+        <span>微信</span>
+      </div>
+      <div>
+        <img src="/images/alipayme.jpg" alt="周淑科 支付宝">
+        <span>支付宝</span>
+      </div>
+
+  </div>
+</div>
+
+          
+
+<div class="post-copyright">
+<ul>
+  <li class="post-copyright-author">
+      <strong>本文作者： </strong>周淑科
+  </li>
+  <li class="post-copyright-link">
+      <strong>本文链接：</strong>
+      <a href="https://zhoushuke.github.io/2026/12/13/12-tensor-pipeline-parallel/" title="PyTorch 模型训练系列 12 — Tensor Parallel 与 Pipeline Parallel">https://zhoushuke.github.io/2026/12/13/12-tensor-pipeline-parallel/</a>
+  </li>
+  <li class="post-copyright-license">
+      <strong>版权声明： </strong>本站所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="noopener" target="_blank"><i class="fab fa-fw fa-creative-commons"></i>BY-NC-SA</a> 许可协议。转载请保留原文作者及链接！
+  </li>
+</ul>
+</div>
+
+          <div class="post-tags">
+              <a href="/tags/AI-Infra-PyTorch-Tensor-Parallel-Pipeline-Parallel/" rel="tag"># AI-Infra,PyTorch,Tensor-Parallel,Pipeline-Parallel</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/2026/12/13/19-preference-reward-model/" rel="prev" title="PyTorch 模型训练系列 19 — 偏好数据与 Reward Modeling">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 19 — 偏好数据与 Reward Modeling
+                </a>
+            </div>
+            <div class="post-nav-item">
+                <a href="/2026/12/13/17-sft/" rel="next" title="PyTorch 模型训练系列 17 — 全参数监督微调（SFT）">
+                  PyTorch 模型训练系列 17 — 全参数监督微调（SFT） <i class="fa fa-angle-right"></i>
+                </a>
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">周淑科</span>
+  </div>
+<div class="wordcount">
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-chart-line"></i>
+    </span>
+      <span>站点总字数：</span>
+    <span title="站点总字数">1.1m</span>
+  </span>
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-coffee"></i>
+    </span>
+      <span>站点阅读时长 &asymp;</span>
+    <span title="站点阅读时长">17:20</span>
+  </span>
+</div>
+<div class="busuanzi-count">
+    <span class="post-meta-item" id="busuanzi_container_site_uv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-user"></i>
+      </span>
+      <span class="site-uv" title="总访客量">
+        <span id="busuanzi_value_site_uv"></span>
+      </span>
+    </span>
+    <span class="post-meta-item" id="busuanzi_container_site_pv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-eye"></i>
+      </span>
+      <span class="site-pv" title="总访问量">
+        <span id="busuanzi_value_site_pv"></span>
+      </span>
+    </span>
+</div>
+  <div class="powered-by">Powered by <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a>
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="back-to-top" role="button" aria-label="返回顶部">
+    <i class="fa fa-arrow-up fa-lg"></i>
+    <span>0%</span>
+  </div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/motion.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/hexo-generator-searchdb/1.4.1/search.js" integrity="sha256-1kfA5uHPf65M5cphT2dvymhkuyHPQp5A53EGZOnOLmc=" crossorigin="anonymous"></script>
+<script src="/js/third-party/search/local-search.js"></script>
+
+
+
+
+
+
+
+  
+  <script async src="https://cn.vercount.one/js"></script>
+
+
+
+
+
+</body>
+</html>
