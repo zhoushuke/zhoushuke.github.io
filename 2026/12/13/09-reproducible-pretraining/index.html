@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：把 tiny 预训练固定为可复现的小型科学实验，而不是一次单纯启动。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:56:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.344Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.248Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -278,11 +278,13 @@
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line">environment</span><br><span class="line">  Python/PyTorch/CUDA/CUDNN/GPU</span><br><span class="line">data</span><br><span class="line">  snapshot hash / split / tokenizer / packing</span><br><span class="line">model</span><br><span class="line">  config / init seed / parameter count</span><br><span class="line">training</span><br><span class="line">  batch / grad accumulation / LR / schedule / precision</span><br><span class="line">runtime</span><br><span class="line">  step / epoch / rng / scaler / checkpoint cursor</span><br><span class="line">artifacts</span><br><span class="line">  loss / metrics / checkpoint / command</span><br></pre></td></tr></table></figure>
 
 <p>全局 batch size 可写成：</p>
-<p>$$<br>B_{\text{global}}&#x3D;<br>B_{\text{micro}}\times A\times N_{\text{rank}}<br>$$</p>
-<p>$B_{\text{micro}}$ 是每 rank 每次 forward 的 batch，$A$ 是 accumulation steps，$N_{\text{rank}}$ 是数据并行 rank数。只改变其中一个项，就可能改变梯度缩放、通信频率或 loss trajectory。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">B_&#123;global&#125; = B_&#123;micro&#125;× A× N_&#123;rank&#125;</span><br></pre></td></tr></table></figure>
+
+<p><code>B_&#123;micro&#125;</code> 是每 rank 每次 forward 的 batch，<code>A</code> 是 accumulation steps，<code>N_&#123;rank&#125;</code> 是数据并行 rank数。只改变其中一个项，就可能改变梯度缩放、通信频率或 loss trajectory。</p>
 <p>两个实验可比应满足相同有效 batch 和总更新次数：</p>
-<p>$$<br>\text{updates}\approx<br>\frac{\text{tokens processed}}{B_{\text{global}}\times L}<br>$$</p>
-<p>其中 $L$ 是有效序列长度。若 packing改变了有效长度，token数不能直接替代序列数。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">updates ≈ (tokens processed / B_&#123;global&#125;× L)</span><br></pre></td></tr></table></figure>
+
+<p>其中 <code>L</code> 是有效序列长度。若 packing改变了有效长度，token数不能直接替代序列数。</p>
 <h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> copy, random, torch</span><br><span class="line"></span><br><span class="line">torch.manual_seed(<span class="number">123</span>)</span><br><span class="line">random.seed(<span class="number">123</span>)</span><br><span class="line">model = torch.nn.Linear(<span class="number">4</span>, <span class="number">1</span>, bias=<span class="literal">False</span>)</span><br><span class="line">opt = torch.optim.AdamW(model.parameters(), lr=<span class="number">0.01</span>)</span><br><span class="line">x = torch.tensor([[<span class="number">1.0</span>,<span class="number">0.0</span>,<span class="number">0.0</span>,<span class="number">0.0</span>],</span><br><span class="line">                  [<span class="number">0.0</span>,<span class="number">1.0</span>,<span class="number">0.0</span>,<span class="number">0.0</span>]])</span><br><span class="line">y = torch.tensor([[<span class="number">1.0</span>],[<span class="number">0.5</span>]])</span><br><span class="line"></span><br><span class="line">before = copy.deepcopy(model.weight.detach())</span><br><span class="line"><span class="keyword">for</span> step <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">20</span>):</span><br><span class="line">    opt.zero_grad(set_to_none=<span class="literal">True</span>)</span><br><span class="line">    loss = torch.nn.functional.mse_loss(model(x), y)</span><br><span class="line">    loss.backward()</span><br><span class="line">    opt.step()</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> model.weight.shape == before.shape</span><br><span class="line"><span class="keyword">assert</span> torch.isfinite(model.weight).<span class="built_in">all</span>()</span><br><span class="line"><span class="keyword">assert</span> model.weight.detach().tolist() != before.tolist()</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;loss&quot;</span>, loss.item(), <span class="string">&quot;weight&quot;</span>, model.weight.tolist())</span><br></pre></td></tr></table></figure>
 
 <p>更完整的脚本应将 seed、batch、LR和数据hash写成 config：</p>
@@ -360,13 +362,13 @@
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/01-token-to-logits/" rel="prev" title="PyTorch 模型训练系列 01 — 从文本到 next-token logits">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 01 — 从文本到 next-token logits
+                <a href="/2026/12/13/06-high-throughput-dataloader/" rel="prev" title="PyTorch 模型训练系列 06 — 高吞吐数据迭代器">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 06 — 高吞吐数据迭代器
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/13/08-mixed-precision-stability/" rel="next" title="PyTorch 模型训练系列 08 — Mixed precision 与训练稳定性">
-                  PyTorch 模型训练系列 08 — Mixed precision 与训练稳定性 <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/07-gpu-memory-optimization/" rel="next" title="PyTorch 模型训练系列 07 — GPU 显存拆解与优化">
+                  PyTorch 模型训练系列 07 — GPU 显存拆解与优化 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -406,7 +408,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

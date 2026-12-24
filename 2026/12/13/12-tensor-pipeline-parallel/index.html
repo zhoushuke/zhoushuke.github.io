@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：区分按矩阵维度切分的 Tensor Parallel 与按层切分的 Pipeline Parallel，并解释通信发生在隐藏状态还是梯度上。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:55:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.346Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.250Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -250,7 +250,7 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>4.1k</span>
+      <span>4k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
@@ -272,12 +272,13 @@
 </blockquote>
 <span id="more"></span>
 
-<h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：理解 Linear $Y&#x3D;XW^\top+b$ 的行列形状，知道前向可拆成多个 micro-batch，完成 DDP 和 FSDP 基础。</p>
+<h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：理解 Linear <code>Y = XW^T+b</code> 的行列形状，知道前向可拆成多个 micro-batch，完成 DDP 和 FSDP 基础。</p>
 <p>TP 把同一层的参数或计算切到多个设备；每个设备处理一部分矩阵，通信发生在特定张量维上。PP 把连续的层切到不同设备；通信主要发生在相邻 stage 的 activation 和梯度。</p>
 <p>CPU gloo 可验证 TP 的真实 <code>all_gather</code> 与 <code>all_reduce</code> 张量语义；真实 GPU&#x2F;NCCL、流水线多机和重叠调度仍需要硬件。</p>
 <h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>一个 Linear 的普通计算：</p>
-<p>$$<br>Y&#x3D;XW^\top+b<br>$$</p>
-<p>若按列切分输出特征，把权重切成 $W&#x3D;[W_1,W_2]$：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">Y = XW^T+b</span><br></pre></td></tr></table></figure>
+
+<p>若按列切分输出特征，把权重切成 <code>W = [W_1,W_2]</code>：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">X [B,T,C]</span><br><span class="line">W1 [C,C1], W2 [C,C2]</span><br><span class="line">Y1=XW1^T [B,T,C1]</span><br><span class="line">Y2=XW2^T [B,T,C2]</span><br><span class="line">Y=concat(Y1,Y2) [B,T,C]</span><br></pre></td></tr></table></figure>
 
 <p>这时每个 TP rank 保存局部参数和局部输出；下一层按行切分时需匹配输出分片。若计算分支需要完整结果，会使用 <code>all-gather</code>；每份输出已经进入下一层前再次切分时，也可能使用 <code>reduce-scatter</code> 或局部约定。</p>
@@ -353,13 +354,13 @@
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/11-fsdp-zero/" rel="prev" title="PyTorch 模型训练系列 11 — FSDP/ZeRO 显存切分">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 11 — FSDP/ZeRO 显存切分
+                <a href="/2026/12/13/16-chat-template-sft-data/" rel="prev" title="PyTorch 模型训练系列 16 — Chat 模板与指令数据">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 16 — Chat 模板与指令数据
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/13/10-pytorch-ddp/" rel="next" title="PyTorch 模型训练系列 10 — PyTorch DDP 与进程组">
-                  PyTorch 模型训练系列 10 — PyTorch DDP 与进程组 <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/11-fsdp-zero/" rel="next" title="PyTorch 模型训练系列 11 — FSDP/ZeRO 显存切分">
+                  PyTorch 模型训练系列 11 — FSDP/ZeRO 显存切分 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -399,7 +400,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：把预训练、SFT、偏好对齐、评测、导出和推理组装成可执行的单一复现项目。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:55:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.354Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.260Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -250,7 +250,7 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>5.3k</span>
+      <span>5.2k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
@@ -332,10 +332,12 @@
 </tr>
 </tbody></table>
 <p>端到端global batch可组合05、09和13：</p>
-<p>$$<br>B_{\text{global}}&#x3D;B_{\text{micro}}\times A\times D<br>$$</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">B_&#123;global&#125; = B_&#123;micro&#125;× A× D</span><br></pre></td></tr></table></figure>
+
 <p>有效更新数近似：</p>
-<p>$$<br>U&#x3D;\frac{N_{\text{valid}}\cdot E}{B_{\text{global}}\cdot L}<br>$$</p>
-<p>$N_{\text{valid}}$是有效token数，$E$是epoch数，$L$是有效序列长度。若packing改变损失mask或序列边界，不能把公式当作精确step计数。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">U = (N_&#123;valid&#125;· E / B_&#123;global&#125;· L)</span><br></pre></td></tr></table></figure>
+
+<p><code>N_&#123;valid&#125;</code>是有效token数，<code>E</code>是epoch数，<code>L</code>是有效序列长度。若packing改变损失mask或序列边界，不能把公式当作精确step计数。</p>
 <h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><h3 id="仓库结构：可复现骨架"><a href="#仓库结构：可复现骨架" class="headerlink" title="仓库结构：可复现骨架"></a>仓库结构：可复现骨架</h3><p>建议结构：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br></pre></td><td class="code"><pre><span class="line">py-training-repro/</span><br><span class="line">  README.md</span><br><span class="line">  pyproject.toml</span><br><span class="line">  configs/</span><br><span class="line">    env.yaml</span><br><span class="line">    data.yaml</span><br><span class="line">    pretrain.yaml</span><br><span class="line">    sft.yaml</span><br><span class="line">    align.yaml</span><br><span class="line">    eval.yaml</span><br><span class="line">    export.yaml</span><br><span class="line">  scripts/</span><br><span class="line">    verify_env.py</span><br><span class="line">    build_data.py</span><br><span class="line">    train_tiny.py</span><br><span class="line">    train_sft.py</span><br><span class="line">    align_dpo.py</span><br><span class="line">    evaluate.py</span><br><span class="line">    export.py</span><br><span class="line">    validate_runtime.py</span><br><span class="line">  tests/</span><br><span class="line">    test_shapes.py</span><br><span class="line">    test_recovery.py</span><br><span class="line">    test_data_leak.py</span><br><span class="line">  artifacts/</span><br><span class="line">    manifests/</span><br><span class="line">    checkpoints/</span><br><span class="line">    reports/</span><br><span class="line">  Makefile</span><br></pre></td></tr></table></figure>
 
@@ -417,13 +419,13 @@
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/00-environment-and-minimal-validation/" rel="prev" title="PyTorch 模型训练系列 00 — 环境、实验基准与最小验证">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 00 — 环境、实验基准与最小验证
+                <a href="/2026/12/13/21-ppo-grpo/" rel="prev" title="PyTorch 模型训练系列 21 — PPO/GRPO 与强化后训练">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 21 — PPO/GRPO 与强化后训练
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/13/21-ppo-grpo/" rel="next" title="PyTorch 模型训练系列 21 — PPO/GRPO 与强化后训练">
-                  PyTorch 模型训练系列 21 — PPO/GRPO 与强化后训练 <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/19-preference-reward-model/" rel="next" title="PyTorch 模型训练系列 19 — 偏好数据与 Reward Modeling">
+                  PyTorch 模型训练系列 19 — 偏好数据与 Reward Modeling <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -463,7 +465,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

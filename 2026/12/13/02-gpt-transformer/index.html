@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：从自注意力公式一路实现到残差和归一化，并用形状断言确认每一层没有改变状态契约。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:55:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.338Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.245Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -250,7 +250,7 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>3.4k</span>
+      <span>3.2k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
@@ -275,22 +275,26 @@
 <h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：先完成 01 篇，理解 embedding 的 <code>[B,T,C]</code> 状态与 logits 的词表维。再准备矩阵乘法、广播和 softmax 的直觉。</p>
 <p>Transformer 的核心不是把所有 token 拼成一个向量，而是在每个位置为同一组向量计算可访问的上下文。Attention 根据查询、键和数值向量决定哪些历史位置值得聚合；MLP 再逐位置加工特征；残差让信息绕过非线性变换，归一化控制数值尺度。</p>
 <p>本篇 toy 用 CPU 完成前向和形状验证。真实多头 kernel、FlashAttention、长序列 mask 和跨设备通信另有硬件条件。</p>
-<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>输入 $X\in\mathbb{R}^{B\times T\times C}$ 通过三个投影得到：</p>
-<p>$$<br>Q&#x3D;XW_Q,\quad K&#x3D;XW_K,\quad V&#x3D;XW_V<br>$$</p>
-<p>其中 $W_Q,W_K,W_V\in\mathbb{R}^{C\times C}$。若有 $H$ 个头，embedding 维 <code>C</code> 通常拆成 <code>H</code> 个 <code>D=C/H</code>：</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>输入 <code>X ∈ R^&#123;B× T× C&#125;</code> 通过三个投影得到：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">Q = XW_Q, K = XW_K, V = XW_V</span><br></pre></td></tr></table></figure>
+
+<p>其中 <code>W_Q,W_K,W_V ∈ R^&#123;C× C&#125;</code>。若有 <code>H</code> 个头，embedding 维 <code>C</code> 通常拆成 <code>H</code> 个 <code>D=C/H</code>：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">X [B,T,C] -&gt; split heads -&gt; Q/K/V [B,H,T,D]</span><br></pre></td></tr></table></figure>
 
 <p>点积注意力：</p>
-<p>$$<br>A&#x3D;\operatorname{softmax}\left(\frac{QK^\top}{\sqrt{D}}+M\right)<br>$$</p>
-<p>这里 $QK^\top$ 的形状是 <code>[B,H,T,T]</code>，每个位置拿到所有候选位置的分数。<code>M</code> 是因果 mask；被 mask 的位置在 softmax 前加负无穷，使概率理论上为零。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">A = softmax((QK^T / sqrt(D))+M)</span><br></pre></td></tr></table></figure>
+
+<p>这里 <code>QK^T</code> 的形状是 <code>[B,H,T,T]</code>，每个位置拿到所有候选位置的分数。<code>M</code> 是因果 mask；被 mask 的位置在 softmax 前加负无穷，使概率理论上为零。</p>
 <p>自注意力输出：</p>
-<p>$$<br>O&#x3D;AV,\qquad O\in[B,H,T,D]<br>$$</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">O = AV, O ∈ [B,H,T,D]</span><br></pre></td></tr></table></figure>
+
 <p>合并头后通过输出投影回到 <code>[B,T,C]</code>。残差和归一化的顺序定义了训练状态：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">h0 = x</span><br><span class="line">h1 = h0 + Attention(LN(h0))</span><br><span class="line">h2 = h1 + MLP(LN(h1))</span><br></pre></td></tr></table></figure>
 
 <p>其中现代实现常用 Pre-Norm：</p>
-<p>$$<br>\operatorname{LN}(x)&#x3D;\gamma\frac{x-\mu}{\sqrt{\sigma^2+\epsilon}}+\beta<br>$$</p>
-<p>残差 $h+x$ 保持原状态可被梯度直达；归一化约束每个特征向量的均值和方差尺度，但不会保证每个 batch 的训练稳定，仍需具体诊断。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">LN(x) = γ(x-μ / sqrt(σ^2+ε))+β</span><br></pre></td></tr></table></figure>
+
+<p>残差 <code>h+x</code> 保持原状态可被梯度直达；归一化约束每个特征向量的均值和方差尺度，但不会保证每个 batch 的训练稳定，仍需具体诊断。</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">[B,T,C]</span><br><span class="line">  -&gt; LN -&gt; QKV [B,H,T,D]</span><br><span class="line">  -&gt; causal mask + softmax [B,H,T,T]</span><br><span class="line">  -&gt; weighted V [B,H,T,D]</span><br><span class="line">  -&gt; merge [B,T,C]</span><br><span class="line">  -&gt; residual [B,T,C]</span><br><span class="line">  -&gt; LN -&gt; MLP [B,T,4C] -&gt; [B,T,C]</span><br><span class="line">  -&gt; residual [B,T,C]</span><br></pre></td></tr></table></figure>
 
 <h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"><span class="keyword">from</span> torch <span class="keyword">import</span> nn</span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">TinyBlock</span>(nn.Module):</span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">__init__</span>(<span class="params">self, c=<span class="number">16</span>, h=<span class="number">4</span></span>):</span><br><span class="line">        <span class="built_in">super</span>().__init__()</span><br><span class="line">        d = c // h</span><br><span class="line">        self.h, self.d = h, d</span><br><span class="line">        self.qkv = nn.Linear(c, <span class="number">3</span>*c, bias=<span class="literal">False</span>)</span><br><span class="line">        self.out = nn.Linear(c, c)</span><br><span class="line">        self.ln1 = nn.LayerNorm(c)</span><br><span class="line">        self.ln2 = nn.LayerNorm(c)</span><br><span class="line">        self.mlp = nn.Sequential(nn.Linear(c, <span class="number">4</span>*c), nn.GELU(), nn.Linear(<span class="number">4</span>*c,c))</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">forward</span>(<span class="params">self, x</span>):</span><br><span class="line">        b,t,c = x.shape</span><br><span class="line">        qkv = self.qkv(self.ln1(x)).view(b,t,<span class="number">3</span>,self.h,self.d)</span><br><span class="line">        q,k,v = qkv.unbind(dim=<span class="number">2</span>)</span><br><span class="line">        q,k,v = (z.transpose(<span class="number">1</span>,<span class="number">2</span>) <span class="keyword">for</span> z <span class="keyword">in</span> (q,k,v))</span><br><span class="line">        scores = q @ k.transpose(-<span class="number">2</span>,-<span class="number">1</span>) / (self.d ** <span class="number">0.5</span>)</span><br><span class="line">        mask = torch.ones(t,t, dtype=torch.<span class="built_in">bool</span>).triu(<span class="number">1</span>)</span><br><span class="line">        scores = scores.masked_fill(mask, <span class="built_in">float</span>(<span class="string">&quot;-inf&quot;</span>))</span><br><span class="line">        attn = torch.softmax(scores, dim=-<span class="number">1</span>)</span><br><span class="line">        context = (attn @ v).transpose(<span class="number">1</span>,<span class="number">2</span>).contiguous().view(b,t,c)</span><br><span class="line">        x = x + self.out(context)</span><br><span class="line">        <span class="keyword">return</span> x + self.mlp(self.ln2(x))</span><br><span class="line"></span><br><span class="line">torch.manual_seed(<span class="number">1</span>)</span><br><span class="line">x = torch.randn(<span class="number">2</span>,<span class="number">5</span>,<span class="number">16</span>)</span><br><span class="line">y = TinyBlock()(x)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;x&quot;</span>, x.shape, <span class="string">&quot;y&quot;</span>, y.shape)</span><br><span class="line"><span class="keyword">assert</span> y.shape == x.shape</span><br><span class="line"><span class="keyword">assert</span> torch.isfinite(y).<span class="built_in">all</span>()</span><br></pre></td></tr></table></figure>
@@ -359,8 +363,8 @@
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/05-pretraining-data-pipeline/" rel="prev" title="PyTorch 模型训练系列 05 — 预训练数据管道">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 05 — 预训练数据管道
+                <a href="/2026/12/13/03-loss-autograd-gradient/" rel="prev" title="PyTorch 模型训练系列 03 — Cross-entropy、因果 shift、Autograd 与梯度累积">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 03 — Cross-entropy、因果 shift、Autograd 与梯度累积
                 </a>
             </div>
             <div class="post-nav-item">
@@ -405,7 +409,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

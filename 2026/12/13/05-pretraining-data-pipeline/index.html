@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：把原始语料变成可审计、可去重、可复现且可限额采样的训练数据。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:55:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.341Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.246Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -250,7 +250,7 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>3.4k</span>
+      <span>3.3k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
@@ -275,8 +275,9 @@
 <h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：理解 tokenizer 把文本变成 token id，并了解 Dataset&#x2F;DataLoader 返回 batch。</p>
 <p>预训练数据管道的输出不是一份“干净文本”，而是一个带分片所有权、采样权重、版本哈希和 holdout 约束的训练快照。它至少回答：每条数据来自哪里、经过哪些规则、是否进入训练或评测、每个 shard 由谁消费。</p>
 <p>本篇用 CPU toy 说明从原始记录到 batch 的状态变化；真实分布式读取、压缩语料和对象存储吞吐需要对应环境。</p>
-<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>设一条文档经过 tokenizer 后得到 $n$ 个 token。模型输入长度为 $L$，一个 packed batch 的序列数近似为：</p>
-<p>$$<br>N_{\text{seq}}&#x3D;\left\lfloor \frac{\sum_i n_i}{L} \right\rfloor<br>$$</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>设一条文档经过 tokenizer 后得到 <code>n</code> 个 token。模型输入长度为 <code>L</code>，一个 packed batch 的序列数近似为：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">N_&#123;seq&#125; = floor( (Σ_i n_i / L) )</span><br></pre></td></tr></table></figure>
+
 <p>实际实现还要处理 padding、special token、截断和 attention mask。若保持长度 <code>L</code>：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">raw records [doc A, doc B, doc C]</span><br><span class="line">  -&gt; normalize/filter/dedup</span><br><span class="line">  -&gt; tokenize: [3, 7, 5] ids</span><br><span class="line">  -&gt; document boundary</span><br><span class="line">  -&gt; pack: [15] -&gt; [seq0=0:8, seq1=8:15]</span><br><span class="line">  -&gt; local batch: [B, L]</span><br><span class="line">  -&gt; loss mask / position ids</span><br></pre></td></tr></table></figure>
 
@@ -285,8 +286,9 @@
 
 <p>分片所有权指明每条数据由哪个 rank 读取；跨 rank 重复读取或每 rank 各自重新 shuffle 都会破坏全局 batch 的可复现性。简单方案是先生成确定的全局索引流，再按 rank 切分连续区间。</p>
 <p>混合采样可以写成域权重与可用量的乘积：</p>
-<p>$$<br>p_d&#x3D;\frac{w_d,c_d^\tau}{\sum_j w_j,c_j^\tau}<br>$$</p>
-<p>$w_d$ 是目标权重，$c_d$ 是域容量，$\tau$ 是温度。$\tau&#x3D;1$ 接近按容量采样；更小的 $\tau$ 会放大稀有域权重。公式只用于明确决策，不代表某个公开模型的默认设置。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">p_d = (w_d c_d^τ / Σ_j w_j c_j^τ)</span><br></pre></td></tr></table></figure>
+
+<p><code>w_d</code> 是目标权重，<code>c_d</code> 是域容量，<code>τ</code> 是温度。<code>τ = 1</code> 接近按容量采样；更小的 <code>τ</code> 会放大稀有域权重。公式只用于明确决策，不代表某个公开模型的默认设置。</p>
 <h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> hashlib</span><br><span class="line"></span><br><span class="line">docs = [<span class="string">&quot;hello pytorch&quot;</span>, <span class="string">&quot;tiny training&quot;</span>, <span class="string">&quot;hello pytorch&quot;</span>, <span class="string">&quot;packed batch&quot;</span>]</span><br><span class="line">records = []</span><br><span class="line">seen = <span class="built_in">set</span>()</span><br><span class="line"><span class="keyword">for</span> doc <span class="keyword">in</span> docs:</span><br><span class="line">    text = <span class="string">&quot; &quot;</span>.join(doc.lower().split())</span><br><span class="line">    key = hashlib.sha1(text.encode()).hexdigest()</span><br><span class="line">    <span class="keyword">if</span> key <span class="keyword">in</span> seen:</span><br><span class="line">        <span class="keyword">continue</span></span><br><span class="line">    seen.add(key)</span><br><span class="line">    records.append(&#123;<span class="string">&quot;text&quot;</span>: text, <span class="string">&quot;sha1&quot;</span>: key&#125;)</span><br><span class="line"></span><br><span class="line"><span class="comment"># 确定性 toy tokenizer：按首次出现顺序为每个词分配固定 id</span></span><br><span class="line">ids = []</span><br><span class="line">token_vocab = &#123;&#125;</span><br><span class="line"><span class="keyword">for</span> record <span class="keyword">in</span> records:</span><br><span class="line">    <span class="keyword">for</span> word <span class="keyword">in</span> record[<span class="string">&quot;text&quot;</span>].split():</span><br><span class="line">        <span class="keyword">if</span> word <span class="keyword">not</span> <span class="keyword">in</span> token_vocab:</span><br><span class="line">            token_vocab[word] = <span class="built_in">len</span>(token_vocab) + <span class="number">1</span></span><br><span class="line">        ids.append(token_vocab[word])</span><br><span class="line"></span><br><span class="line">length = <span class="number">5</span></span><br><span class="line">sequences = [ids[i:i+length] <span class="keyword">for</span> i <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">0</span>, <span class="built_in">len</span>(ids), length)]</span><br><span class="line">world_size = <span class="number">2</span></span><br><span class="line">owned = &#123;rank: sequences[rank::world_size] <span class="keyword">for</span> rank <span class="keyword">in</span> <span class="built_in">range</span>(world_size)&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(records) == <span class="number">3</span></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">sum</span>(<span class="built_in">len</span>(v) <span class="keyword">for</span> v <span class="keyword">in</span> owned.values()) == <span class="built_in">len</span>(sequences)</span><br><span class="line"><span class="built_in">print</span>(&#123;<span class="string">&quot;documents&quot;</span>: <span class="built_in">len</span>(records), <span class="string">&quot;packed_tokens&quot;</span>: <span class="built_in">len</span>(ids)&#125;)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;rank_shards&quot;</span>, owned)</span><br></pre></td></tr></table></figure>
 
 <p>真实程序不应使用 Python <code>hash()</code> 作为稳定 token；应保存固定词表和确定性 BPE。更重要的是 manifest 中保存源快照、许可证、过滤规则、exact&#x2F;near-dedup 参数、token 数和 holdout 指纹。</p>
@@ -358,13 +360,13 @@
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/04-recoverable-training-loop/" rel="prev" title="PyTorch 模型训练系列 04 — 最小可恢复训练循环">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 04 — 最小可恢复训练循环
+                <a href="/2026/12/13/10-pytorch-ddp/" rel="prev" title="PyTorch 模型训练系列 10 — PyTorch DDP 与进程组">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 10 — PyTorch DDP 与进程组
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/13/02-gpt-transformer/" rel="next" title="PyTorch 模型训练系列 02 — 手写 GPT 风格 Transformer">
-                  PyTorch 模型训练系列 02 — 手写 GPT 风格 Transformer <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/04-recoverable-training-loop/" rel="next" title="PyTorch 模型训练系列 04 — 最小可恢复训练循环">
+                  PyTorch 模型训练系列 04 — 最小可恢复训练循环 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -404,7 +406,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

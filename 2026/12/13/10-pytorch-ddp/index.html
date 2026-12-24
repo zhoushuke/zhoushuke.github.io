@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：理解 rank、world size、进程组和 DDP gradient all-reduce，能在多进程中验证梯度一致性，并区分 CPU smoke 与真实 NCCL。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:55:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.345Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.249Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -275,10 +275,12 @@
 <h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：完成单卡训练与 04 篇的 checkpoint；理解同一模型在多个进程中各复制一份，batch 被不同 rank 切分。</p>
 <p>DDP 不把参数切分；每个进程仍有完整参数副本。每个 rank 先计算自己的 micro-batch，反向时通过通信把梯度聚合为相同的平均值，再各自执行 optimizer step。它的关键收益是多卡吞吐，代价是通信、同步和相同的全局 batch&#x2F;step 约束。</p>
 <p>当前 CPU 环境可用 <code>gloo</code> 起两个进程验证真实 <code>all_reduce</code>&#x2F;<code>barrier</code> 集合通信语义；单机或多机 GPU&#x2F;NCCL、网卡拓扑、真实带宽仍需硬件。本篇不会把 gloo 成功等同于可用于生产。</p>
-<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>设每个 rank $r$ 计算梯度 $g_r$。DDP 的全局梯度通常为：</p>
-<p>$$<br>g&#x3D;\frac{1}{N}\sum_{r&#x3D;1}^{N}g_r<br>$$</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>设每个 rank <code>r</code> 计算梯度 <code>g_r</code>。DDP 的全局梯度通常为：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">g = (1 / N)Σ_&#123;r = 1&#125;^&#123;N&#125;g_r</span><br></pre></td></tr></table></figure>
+
 <p>若不同 rank 的有效样本数不同，应先按全局有效目标数加权，而不是机械平均不同大小的 loss。对于普通相同 batch 大小：</p>
-<p>$$<br>\theta_{t+1}&#x3D;\theta_t-\eta g<br>$$</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">θ_&#123;t+1&#125; = θ_t-η g</span><br></pre></td></tr></table></figure>
+
 <p>每个 rank 都拿到近似相同的聚合梯度，因此 optimizer state 可保持各 rank 副本一致。</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">rank0 param θ, grad g0</span><br><span class="line">rank1 param θ, grad g1</span><br><span class="line">       -&gt; all-reduce average</span><br><span class="line">rank0 grad g=(g0+g1)/2</span><br><span class="line">rank1 grad g=(g0+g1)/2</span><br><span class="line">       -&gt; 同一 step</span><br></pre></td></tr></table></figure>
 
@@ -354,13 +356,13 @@
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/12-tensor-pipeline-parallel/" rel="prev" title="PyTorch 模型训练系列 12 — Tensor Parallel 与 Pipeline Parallel">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 12 — Tensor Parallel 与 Pipeline Parallel
+                <a href="/2026/12/13/11-fsdp-zero/" rel="prev" title="PyTorch 模型训练系列 11 — FSDP/ZeRO 显存切分">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 11 — FSDP/ZeRO 显存切分
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/13/03-loss-autograd-gradient/" rel="next" title="PyTorch 模型训练系列 03 — Cross-entropy、因果 shift、Autograd 与梯度累积">
-                  PyTorch 模型训练系列 03 — Cross-entropy、因果 shift、Autograd 与梯度累积 <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/05-pretraining-data-pipeline/" rel="next" title="PyTorch 模型训练系列 05 — 预训练数据管道">
+                  PyTorch 模型训练系列 05 — 预训练数据管道 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -400,7 +402,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

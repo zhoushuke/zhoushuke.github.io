@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：把参数、梯度、激活、优化器和瞬时缓冲区分解为可测的显存账本。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:56:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.342Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.247Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -250,7 +250,7 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>3.2k</span>
+      <span>3.1k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
@@ -275,21 +275,23 @@
 <h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：理解 forward 保存中间结果用于 backward、Adam 保存动量和二阶矩，并知道混合精度会引入主权重副本。</p>
 <p>显存优化不能只看参数量。一个训练 rank 的峰值由参数、梯度、优化器、激活、通信和临时张量共同决定，还会受缓存分配器和对齐影响。</p>
 <p>CPU toy 可验证各张量数量级；真实峰值需要 CUDA allocator、profiler 或框架日志。</p>
-<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>设参数个数为 $P$、梯度为 $G$、Adam 状态为 $O$，激活为 $A$，每个元素字节数为 $b$：</p>
-<p>$$<br>M_{\text{steady}}\approx b_P P+b_G G+b_O O+A<br>$$</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>设参数个数为 <code>P</code>、梯度为 <code>G</code>、Adam 状态为 <code>O</code>，激活为 <code>A</code>，每个元素字节数为 <code>b</code>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">M_&#123;steady&#125; ≈ b_P P+b_G G+b_O O+A</span><br></pre></td></tr></table></figure>
+
 <p>对混合精度 Adam 常见到的状态可能包含：FP32 master weight、FP32 gradient 或累积值、FP32 <code>exp_avg</code> 和 <code>exp_avg_sq</code>，以及低精度 model weight。实际实现使用的是多个桶，不一定每个都等于严格公式。</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">GPU memory</span><br><span class="line">  parameters</span><br><span class="line">  gradients</span><br><span class="line">  master weights</span><br><span class="line">  Adam m/v</span><br><span class="line">  activations</span><br><span class="line">  communication buffers</span><br><span class="line">  temporary matmul buffers</span><br><span class="line">  PyTorch allocator cache</span><br><span class="line">  peak scratch</span><br></pre></td></tr></table></figure>
 
 <p>梯度累积不一定降低峰值激活；它通常减少同步次数并改变每次 backward 累积到梯度上的方式。activation checkpointing 用重计算换激活显存，但增加 forward 计算和可能的通信时序。</p>
-<p>设模型中保留的激活字节为 $A$，重计算每层恢复的原始激活为 $A-R$，额外重算时间为 $T_{\text{remat}}$：</p>
-<p>$$<br>\text{net benefit}\approx A-R<br>$$</p>
+<p>设模型中保留的激活字节为 <code>A</code>，重计算每层恢复的原始激活为 <code>A-R</code>，额外重算时间为 <code>T_&#123;remat&#125;</code>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">net benefit ≈ A-R</span><br></pre></td></tr></table></figure>
+
 <p>只有在重算没有触发额外通信或显著延迟时，净收益才值得。</p>
 <h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br></pre></td><td class="code"><pre><span class="line">GI_B = <span class="number">2</span>**<span class="number">30</span></span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">bytes_for</span>(<span class="params">elements, dtype_bytes</span>):</span><br><span class="line">    <span class="keyword">return</span> elements * dtype_bytes</span><br><span class="line"></span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;parameters | params MiB | grads MiB | fp32 master MiB | &quot;</span></span><br><span class="line">      <span class="string">&quot;Adam m MiB | Adam v MiB | total GiB&quot;</span>)</span><br><span class="line"><span class="keyword">for</span> P <span class="keyword">in</span> (<span class="number">7_000_000</span>, <span class="number">1_000_000_000</span>, <span class="number">7_000_000_000</span>):</span><br><span class="line">    params = bytes_for(P, <span class="number">2</span>)</span><br><span class="line">    grads = bytes_for(P, <span class="number">2</span>)</span><br><span class="line">    master = bytes_for(P, <span class="number">4</span>)</span><br><span class="line">    adam_m = bytes_for(P, <span class="number">4</span>)</span><br><span class="line">    adam_v = bytes_for(P, <span class="number">4</span>)</span><br><span class="line">    total = params + grads + master + adam_m + adam_v</span><br><span class="line">    <span class="built_in">print</span>(<span class="string">f&quot;<span class="subst">&#123;P:,&#125;</span> | <span class="subst">&#123;params/<span class="number">2</span>**<span class="number">20</span>:<span class="number">.2</span>f&#125;</span> | <span class="subst">&#123;grads/<span class="number">2</span>**<span class="number">20</span>:<span class="number">.2</span>f&#125;</span> | &quot;</span></span><br><span class="line">          <span class="string">f&quot;<span class="subst">&#123;master/<span class="number">2</span>**<span class="number">20</span>:<span class="number">.2</span>f&#125;</span> | <span class="subst">&#123;adam_m/<span class="number">2</span>**<span class="number">20</span>:<span class="number">.2</span>f&#125;</span> | &quot;</span></span><br><span class="line">          <span class="string">f&quot;<span class="subst">&#123;adam_v/<span class="number">2</span>**<span class="number">20</span>:<span class="number">.2</span>f&#125;</span> | <span class="subst">&#123;total/GI_B:<span class="number">.2</span>f&#125;</span>&quot;</span>)</span><br><span class="line"></span><br><span class="line">P = <span class="number">7_000_000_000</span></span><br><span class="line">steady_7b = <span class="number">16</span> * P</span><br><span class="line"><span class="keyword">assert</span> <span class="number">100</span> * GI_B &lt;= steady_7b &lt;= <span class="number">110</span> * GI_B</span><br></pre></td></tr></table></figure>
 
 <p>这份账本为 7M、1B、7B 三个参数规模提供同一口径：参数与梯度按 FP16&#x2F;BF16 计 2 字节&#x2F;参数，FP32 master 与 Adam 一阶、二阶各按 4 字节&#x2F;参数计。按该账本，7B 共约 16 字节&#x2F;参数，约 112 GB（约 104 GiB），不是上限，也不等同于峰值。严格的纯 FP32 参数与梯度再加 FP32 master 和 Adam 两状态时合计约 130 GiB。账本不含 activation 与 all-gather 临时 buffer。</p>
 <figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"></span><br><span class="line">x = torch.empty(<span class="number">2</span>, <span class="number">8</span>, <span class="number">512</span>)</span><br><span class="line">y = torch.nn.Linear(<span class="number">512</span>, <span class="number">512</span>)(x)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;activation&quot;</span>, <span class="built_in">tuple</span>(y.shape), y.numel()*y.element_size()/<span class="number">2</span>**<span class="number">20</span>, <span class="string">&quot;MiB&quot;</span>)</span><br><span class="line"><span class="keyword">assert</span> y.shape == (<span class="number">2</span>,<span class="number">8</span>,<span class="number">512</span>)</span><br></pre></td></tr></table></figure>
 
-<p>激活形状随 batch、sequence length 和模型宽度变化。对线性层 <code>$[B,S,H]\times[H,H]$</code>，激活或临时输出量级常随 $B\times S\times H$ 增长，但精确保留集合取决于框架 autograd。</p>
+<p>激活形状随 batch、sequence length 和模型宽度变化。对线性层 <code>[B,S,H]×[H,H]</code>，激活或临时输出量级常随 <code>B× S× H</code> 增长，但精确保留集合取决于框架 autograd。</p>
 <h2 id="实验、失败注入与常见误区"><a href="#实验、失败注入与常见误区" class="headerlink" title="实验、失败注入与常见误区"></a>实验、失败注入与常见误区</h2><h3 id="正常实验"><a href="#正常实验" class="headerlink" title="正常实验"></a>正常实验</h3><p>正常实验固定模型和随机种子，用三组配置：</p>
 <ol>
 <li>baseline：原生 activation</li>
@@ -364,13 +366,13 @@
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/08-mixed-precision-stability/" rel="prev" title="PyTorch 模型训练系列 08 — Mixed precision 与训练稳定性">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 08 — Mixed precision 与训练稳定性
+                <a href="/2026/12/13/09-reproducible-pretraining/" rel="prev" title="PyTorch 模型训练系列 09 — 第一个可复现预训练实验">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 09 — 第一个可复现预训练实验
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/13/06-high-throughput-dataloader/" rel="next" title="PyTorch 模型训练系列 06 — 高吞吐数据迭代器">
-                  PyTorch 模型训练系列 06 — 高吞吐数据迭代器 <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/15-elastic-training-recovery/" rel="next" title="PyTorch 模型训练系列 15 — 弹性训练与故障恢复">
+                  PyTorch 模型训练系列 15 — 弹性训练与故障恢复 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -410,7 +412,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

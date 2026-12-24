@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：把训练 checkpoint 转成可部署格式，并用相同模板验证 logits、生成和 KV Cache。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:59:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.353Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.259Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -282,7 +282,8 @@
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">tokenizer vocab != model embedding -&gt; shape/index mismatch</span><br><span class="line">dtype mismatch -&gt; overflow or precision change</span><br><span class="line">model config mismatch -&gt; attention/layout mismatch</span><br><span class="line">chat template mismatch -&gt; prompt semantics mismatch</span><br><span class="line">runtime operator mismatch -&gt; unsupported kernel</span><br><span class="line">KV cache layout mismatch -&gt; wrong incremental logits</span><br></pre></td></tr></table></figure>
 
 <p>权重重命名后可比较张量集合：</p>
-<p>$$<br>\text{coverage}<br>&#x3D;\frac{|K_{\text{expected}}\cap K_{\text{exported}}|}<br>{|K_{\text{expected}}|}<br>$$</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">coverage = (|K_&#123;expected&#125;∩ K_&#123;exported&#125;| / |K_&#123;expected&#125;|)</span><br></pre></td></tr></table></figure>
+
 <p>期望1.0表示每个期望权重都存在，但不保证dtype、shape或数值一致。</p>
 <h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> os</span><br><span class="line"><span class="keyword">import</span> tempfile</span><br><span class="line"></span><br><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"></span><br><span class="line">model = torch.nn.Linear(<span class="number">4</span>, <span class="number">3</span>)</span><br><span class="line">state = model.state_dict()</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">tuple</span>(state[<span class="string">&quot;weight&quot;</span>].shape) == (<span class="number">3</span>,<span class="number">4</span>)</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">tuple</span>(state[<span class="string">&quot;bias&quot;</span>].shape) == (<span class="number">3</span>,)</span><br><span class="line"></span><br><span class="line"><span class="keyword">with</span> tempfile.TemporaryDirectory() <span class="keyword">as</span> tmp:</span><br><span class="line">    path = os.path.join(tmp, <span class="string">&quot;toy-model.pt&quot;</span>)</span><br><span class="line">    torch.save(state, path)</span><br><span class="line">    reloaded = torch.load(path, weights_only=<span class="literal">True</span>)</span><br><span class="line">    copy = torch.nn.Linear(<span class="number">4</span>, <span class="number">3</span>)</span><br><span class="line">    copy.load_state_dict(reloaded)</span><br><span class="line"></span><br><span class="line">x = torch.randn(<span class="number">2</span>,<span class="number">4</span>)</span><br><span class="line">diff = (model(x)-copy(x)).<span class="built_in">abs</span>().<span class="built_in">max</span>()</span><br><span class="line"><span class="keyword">assert</span> diff.item() == <span class="number">0</span></span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;max state_dict diff&quot;</span>, diff.item())</span><br></pre></td></tr></table></figure>
 
@@ -371,13 +372,13 @@
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/22-evaluation/" rel="prev" title="PyTorch 模型训练系列 22 — 模型评测体系">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 22 — 模型评测体系
+                <a href="/2026/12/13/18-lora-qlora/" rel="prev" title="PyTorch 模型训练系列 18 — LoRA 与 QLoRA">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 18 — LoRA 与 QLoRA
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/24/AI-Infra-ACS-IOMMU-Part1-Mechanism/" rel="next" title="PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制">
-                  PCIe ACS 与 IOMMU：GPU P2P 的三条路径与 NCCL 带宽退化机制 <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/23-observability/" rel="next" title="PyTorch 模型训练系列 23 — 训练可观测性">
+                  PyTorch 模型训练系列 23 — 训练可观测性 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -417,7 +418,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

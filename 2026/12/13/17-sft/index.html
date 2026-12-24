@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：理解全参数 SFT 如何在有限数据上更新完整权重，区分训练 loss、验证 loss 和任务指标，并能用 tiny 模型跑通一次训练与恢复。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:55:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.349Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.254Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -275,14 +275,16 @@
 <h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：完成 16 篇的数据模板和 mask、03 的 loss&#x2F;backward、04 的 checkpoint。需要了解有效 batch、学习率和训练步数分别控制什么。</p>
 <p>SFT 将预训练模型作为初始化，对 <code>(prompt, answer)</code> 数据执行最大似然训练。全参数微调会更新所有可训练参数，显存中不仅有参数和梯度，还有 optimizer state 与 activation。它并不保证安全、偏好或能力提升，只说明模型拟合了目标分布。</p>
 <p>CPU tiny 能跑通；GPU 显存、真实吞吐、多卡和特定数据集都需硬件或公开实验额外验证。</p>
-<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>对样本的有效目标 token $y_i$，SFT 最小化：</p>
-<p>$$<br>L_{\text{SFT}}&#x3D;-\frac{1}{N}\sum_{i&#x3D;1}^{N}\log p_\theta(y_i\mid y_{&lt;i},x)<br>$$</p>
-<p>这里 $x$ 是格式化后的提示，只有目标 answer 部分进入 <code>N</code>。全参数更新意味着参数集合是：</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>对样本的有效目标 token <code>y_i</code>，SFT 最小化：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">L_&#123;SFT&#125; = -(1 / N)Σ_&#123;i = 1&#125;^&#123;N&#125;log p_θ(y_i | y_&#123;&lt;i&#125;,x)</span><br></pre></td></tr></table></figure>
+
+<p>这里 <code>x</code> 是格式化后的提示，只有目标 answer 部分进入 <code>N</code>。全参数更新意味着参数集合是：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">θ = all model parameters</span><br><span class="line">g = ∂L/∂θ</span><br><span class="line">Adam m,v = optimizer state for θ</span><br><span class="line">θ ← θ - η * Adam(g)</span><br></pre></td></tr></table></figure>
 
 <p>有效 batch 大小由 microbatch、gradient accumulation 和 world size 决定：</p>
-<p>$$<br>B_{\text{eff}}&#x3D;B_{\text{micro}}\times K\times N_{\text{rank}}<br>$$</p>
-<p>若使用 padding mask，$N$ 应按有效 token，而不是 batch 中的 pad count；若 rank 间有效长度不同，还需统一 global denominator。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">B_&#123;eff&#125; = B_&#123;micro&#125;× K× N_&#123;rank&#125;</span><br></pre></td></tr></table></figure>
+
+<p>若使用 padding mask，<code>N</code> 应按有效 token，而不是 batch 中的 pad count；若 rank 间有效长度不同，还需统一 global denominator。</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">chat batch [B,T]</span><br><span class="line">-&gt; logits [B,T,V]</span><br><span class="line">-&gt; masked CE [1]</span><br><span class="line">-&gt; backward</span><br><span class="line">grad [all parameter shapes]</span><br><span class="line">-&gt; Adam step</span><br><span class="line">param/Adam state updated</span><br></pre></td></tr></table></figure>
 
 <h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"><span class="keyword">from</span> torch <span class="keyword">import</span> nn</span><br><span class="line"></span><br><span class="line">torch.manual_seed(<span class="number">9</span>)</span><br><span class="line">model = nn.Sequential(nn.Linear(<span class="number">4</span>,<span class="number">8</span>), nn.GELU(), nn.Linear(<span class="number">8</span>,<span class="number">4</span>))</span><br><span class="line">optimizer = torch.optim.AdamW(model.parameters(), lr=<span class="number">1e-3</span>)</span><br><span class="line">x = torch.randn(<span class="number">8</span>,<span class="number">4</span>)</span><br><span class="line">target = torch.randn(<span class="number">8</span>,<span class="number">4</span>)</span><br><span class="line"></span><br><span class="line">model.train()</span><br><span class="line">losses = []</span><br><span class="line"><span class="keyword">for</span> step <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">20</span>):</span><br><span class="line">    optimizer.zero_grad(set_to_none=<span class="literal">True</span>)</span><br><span class="line">    loss = (model(x)-target).<span class="built_in">pow</span>(<span class="number">2</span>).mean()</span><br><span class="line">    loss.backward()</span><br><span class="line">    torch.nn.utils.clip_grad_norm_(model.parameters(), <span class="number">1.0</span>)</span><br><span class="line">    optimizer.step()</span><br><span class="line">    losses.append(loss.item())</span><br><span class="line">    <span class="keyword">if</span> step <span class="keyword">in</span> (<span class="number">0</span>,<span class="number">19</span>):</span><br><span class="line">        <span class="built_in">print</span>(step, loss.item())</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(losses) == <span class="number">20</span></span><br><span class="line"><span class="keyword">assert</span> torch.isfinite(loss)</span><br><span class="line"><span class="keyword">assert</span> losses[-<span class="number">1</span>] &lt; losses[<span class="number">0</span>]</span><br><span class="line"><span class="keyword">with</span> torch.no_grad():</span><br><span class="line">    heldout_prediction = model(x[:<span class="number">2</span>])</span><br><span class="line">    <span class="keyword">assert</span> heldout_prediction.shape == (<span class="number">2</span>,<span class="number">4</span>)</span><br><span class="line">    <span class="keyword">assert</span> torch.isfinite(heldout_prediction).<span class="built_in">all</span>()</span><br></pre></td></tr></table></figure>
@@ -398,7 +400,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

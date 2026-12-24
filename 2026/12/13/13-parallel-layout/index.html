@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：根据 batch、模型、序列、互连和容错建立并行策略选型流程。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:57:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.347Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.250Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -250,7 +250,7 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>3.2k</span>
+      <span>3.1k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
@@ -278,7 +278,7 @@
 <h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>常见维度：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">DP: 同一模型副本处理不同数据批次</span><br><span class="line">TP: 单层权重按张量维度切分</span><br><span class="line">PP: 模型层按 stage切分</span><br><span class="line">EP: 专家模型按 expert切给不同 rank</span><br><span class="line">CP: 长序列按 context段切分</span><br></pre></td></tr></table></figure>
 
-<p>设节点数 $N_n$、每节点 GPU数 $G_n$，一个常见rank排序是：</p>
+<p>设节点数 <code>N_n</code>、每节点 GPU数 <code>G_n</code>，一个常见rank排序是：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">rank = node_id * G_n + local_gpu_id</span><br><span class="line"></span><br><span class="line">3D/4D mapping (TP, PP, DP, CP)</span><br></pre></td></tr></table></figure>
 
 <p>更准确地说，每个模型副本由一个 <code>(tp,pp,cp)</code>组构成；<code>dp</code>复制该组。每个 rank 有四个逻辑坐标：</p>
@@ -286,11 +286,13 @@
 
 <p>同一个 TP组应尽量放在高速互连的卡上；PP各stage应尽量减少跨节点传输；DP应在数据域或梯度同步上并行；CP适合单序列不能放入一张卡时的序列切分。</p>
 <p>容量近似公式：</p>
-<p>$$<br>M_{\text{rank}}<br>\approx M_{\text{param}&#x2F;TP&#x2F;PP&#x2F;EP}<br>+M_{\text{activation}&#x2F;TP&#x2F;CP}<br>+M_{\text{optimizer}&#x2F;DP-shard}<br>$$</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">M_&#123;rank&#125; ≈ M_&#123;param/TP/PP/EP&#125; +M_&#123;activation/TP/CP&#125; +M_&#123;optimizer/DP-shard&#125;</span><br></pre></td></tr></table></figure>
+
 <p>并不是所有实现都能把各项互相组合；它是一个选型账本，具体FSDP&#x2F;TP配置由框架确定。</p>
 <p>batch和吞吐可写成：</p>
-<p>$$<br>B_{\text{global}}&#x3D;B_{\text{micro}}\times A\times D<br>$$</p>
-<p>$D$ 是 DP或等价的数据副本数。若只改变 TP或PP，通常不改变有效全局 batch，但会改变通信、stage内存和microbatch流水线。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">B_&#123;global&#125; = B_&#123;micro&#125;× A× D</span><br></pre></td></tr></table></figure>
+
+<p><code>D</code> 是 DP或等价的数据副本数。若只改变 TP或PP，通常不改变有效全局 batch，但会改变通信、stage内存和microbatch流水线。</p>
 <h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> itertools</span><br><span class="line"></span><br><span class="line">node_count = <span class="number">2</span></span><br><span class="line">gpus_per_node = <span class="number">4</span></span><br><span class="line">tp_size = <span class="number">2</span></span><br><span class="line">pp_size = <span class="number">2</span></span><br><span class="line">dp_size = <span class="number">2</span></span><br><span class="line">cp_size = <span class="number">1</span></span><br><span class="line"></span><br><span class="line">layout = &#123;&#125;</span><br><span class="line"><span class="keyword">for</span> rank <span class="keyword">in</span> <span class="built_in">range</span>(node_count*gpus_per_node):</span><br><span class="line">    node = rank // gpus_per_node</span><br><span class="line">    local = rank % gpus_per_node</span><br><span class="line">    dp = rank % dp_size</span><br><span class="line">    remainder = rank // dp_size</span><br><span class="line">    pp = remainder % pp_size</span><br><span class="line">    tp = remainder // pp_size</span><br><span class="line">    layout[rank] = &#123;<span class="string">&quot;node&quot;</span>: node, <span class="string">&quot;local&quot;</span>: local,</span><br><span class="line">                    <span class="string">&quot;dp&quot;</span>: dp, <span class="string">&quot;pp&quot;</span>: pp, <span class="string">&quot;tp&quot;</span>: tp, <span class="string">&quot;cp&quot;</span>: <span class="number">0</span>&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(layout) == <span class="number">8</span></span><br><span class="line"><span class="keyword">assert</span> layout[<span class="number">7</span>][<span class="string">&quot;tp&quot;</span>] == <span class="number">1</span></span><br><span class="line"></span><br><span class="line">coords = [</span><br><span class="line">    (v[<span class="string">&quot;tp&quot;</span>], v[<span class="string">&quot;pp&quot;</span>], v[<span class="string">&quot;dp&quot;</span>], v[<span class="string">&quot;cp&quot;</span>])</span><br><span class="line">    <span class="keyword">for</span> v <span class="keyword">in</span> layout.values()</span><br><span class="line">]</span><br><span class="line">expected = <span class="built_in">list</span>(itertools.product(<span class="built_in">range</span>(tp_size), <span class="built_in">range</span>(pp_size), <span class="built_in">range</span>(dp_size), <span class="built_in">range</span>(cp_size)))</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(coords) == <span class="built_in">len</span>(<span class="built_in">set</span>(coords))</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">set</span>(coords) == <span class="built_in">set</span>(expected)</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(coords) == node_count * gpus_per_node</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;unique coordinates&quot;</span>, <span class="built_in">len</span>(coords), <span class="string">&quot;of&quot;</span>, <span class="built_in">len</span>(expected))</span><br><span class="line"><span class="built_in">print</span>(layout)</span><br></pre></td></tr></table></figure>
 
 <p>真实参数通常不会按rank顺序取坐标，需要保持TP组内连续、PPstage边界明确。一个rank不能同时推断“第几张模型副本”而不知道其TP&#x2F;PP邻居。</p>
@@ -413,7 +415,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

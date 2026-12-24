@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：理解精度、loss scaling、异常熔断和数值稳定性在训练生命周期中的关系。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:56:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.343Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.248Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -250,7 +250,7 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>3.1k</span>
+      <span>3k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
@@ -275,10 +275,12 @@
 <h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：理解 FP16&#x2F;BF16&#x2F;FP32 的指数和尾数范围；知道梯度可能接近零、溢出或变成 NaN。</p>
 <p>Mixed precision 同时维护多种精度：低精度前向&#x2F;部分反向加速或省显存，FP32 master weight 保存更新精度，loss scale 防止极小梯度在低精度下下溢。</p>
 <p>本篇 toy 使用 float32 模拟阈值和 scale；真实 GPU FP16&#x2F;BF16 行为、Tensor Core 和硬件溢出需要对应设备。</p>
-<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>设低精度损失梯度为 $g$，loss scale 为 $s$。放大后反向：</p>
-<p>$$<br>\tilde g&#x3D;s,g<br>$$</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>设低精度损失梯度为 <code>g</code>，loss scale 为 <code>s</code>。放大后反向：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">g̃ = s g</span><br></pre></td></tr></table></figure>
+
 <p>再在 FP32&#x2F;主权重更新前缩回：</p>
-<p>$$<br>g&#x3D;\tilde g&#x2F;s<br>$$</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">g = g̃/s</span><br></pre></td></tr></table></figure>
+
 <p>若梯度大而 scale 太大，会上溢成 inf；若梯度小而 scale 太小，低精度梯度可能下溢为零。FP16 的动态范围也不同于 BF16；BF16 通常保留较大的指数范围但尾数更少。</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">input [FP32/BF16]</span><br><span class="line">  -&gt; model forward [BF16/FP16]</span><br><span class="line">  -&gt; loss [FP32 or implementation-defined]</span><br><span class="line">  -&gt; loss * scale</span><br><span class="line">  -&gt; backward gradients [FP16/BF16 + overflow state]</span><br><span class="line">  -&gt; unscale</span><br><span class="line">  -&gt; finite check</span><br><span class="line">  -&gt; update FP32 master weight</span><br></pre></td></tr></table></figure>
 
@@ -360,13 +362,13 @@
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/09-reproducible-pretraining/" rel="prev" title="PyTorch 模型训练系列 09 — 第一个可复现预训练实验">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 09 — 第一个可复现预训练实验
+                <a href="/2026/12/13/01-token-to-logits/" rel="prev" title="PyTorch 模型训练系列 01 — 从文本到 next-token logits">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 01 — 从文本到 next-token logits
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/13/07-gpu-memory-optimization/" rel="next" title="PyTorch 模型训练系列 07 — GPU 显存拆解与优化">
-                  PyTorch 模型训练系列 07 — GPU 显存拆解与优化 <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/06-high-throughput-dataloader/" rel="next" title="PyTorch 模型训练系列 06 — 高吞吐数据迭代器">
+                  PyTorch 模型训练系列 06 — 高吞吐数据迭代器 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -406,7 +408,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

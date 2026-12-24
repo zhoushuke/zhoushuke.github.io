@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：推导 DPO 的隐式 reward 与逻辑回归目标，理解 policy&#x2F;reference 两份模型的状态，并用 CPU toy 验证 winner margin。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:55:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.351Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.257Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -250,7 +250,7 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>3.3k</span>
+      <span>3.2k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
@@ -275,13 +275,16 @@
 <h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：理解成对偏好、cross-entropy 和模型评估；清楚 19 篇中的 Bradley-Terry reward 不是本篇必须训练的显式网络。</p>
 <p>DPO 从偏好分布直接优化 policy，不需要 rollout 和 critic；但仍需要参考策略，防止 policy 相对参考分布偏离过大。训练必须同时保留 policy 和 frozen reference，显存和 checkpoint 分析要计算两份模型状态。</p>
 <p>CPU toy 能验证 loss 和 margin；真实 tokenizer、长度归一化、reference 同步和 GPU 训练需按具体模型运行。</p>
-<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>设 prompt 为 $x$，winner 和 loser 为 $y_w,y_l$。DPO 隐式奖励使用 policy 与参考策略的 log 概率比：</p>
-<p>$$<br>r_\theta(x,y)&#x3D;\beta\left[\log\pi_\theta(y|x)-\log\pi_{\text{ref}}(y|x)\right]<br>$$</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>设 prompt 为 <code>x</code>，winner 和 loser 为 <code>y_w,y_l</code>。DPO 隐式奖励使用 policy 与参考策略的 log 概率比：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">r_θ(x,y) = β[logπ_θ(y|x)-logπ_&#123;ref&#125;(y|x)]</span><br></pre></td></tr></table></figure>
+
 <p>策略比差为：</p>
-<p>$$<br>\Delta_\theta&#x3D;<br>\log\frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)}<br>-\log\frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)}<br>$$</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">Δ_θ = log(π_θ(y_w|x) / π_&#123;ref&#125;(y_w|x)) -log(π_θ(y_l|x) / π_&#123;ref&#125;(y_l|x))</span><br></pre></td></tr></table></figure>
+
 <p>DPO loss：</p>
-<p>$$<br>L_{\text{DPO}}&#x3D;-\log\sigma(\beta\Delta_\theta)<br>$$</p>
-<p>$\beta$ 越大，偏好 margin 的梯度权重越强，但也可能放大噪声或让 policy 远离 reference。没有固定的单一安全 $\beta$，应按 held-out reward&#x2F;margin 和能力指标搜索。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">L_&#123;DPO&#125; = -logσ(βΔ_θ)</span><br></pre></td></tr></table></figure>
+
+<p><code>β</code> 越大，偏好 margin 的梯度权重越强，但也可能放大噪声或让 policy 远离 reference。没有固定的单一安全 <code>β</code>，应按 held-out reward&#x2F;margin 和能力指标搜索。</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">policy forward winner/loser -&gt; logp_policy [B]</span><br><span class="line">reference forward winner/loser -&gt; logp_ref [B]</span><br><span class="line">delta = (lpw-lrw)-(lpl-lrl)</span><br><span class="line">loss = -logsigmoid(beta*delta)</span><br><span class="line">backward -&gt; policy parameter grad</span><br><span class="line">reference parameter frozen</span><br></pre></td></tr></table></figure>
 
 <p>隐藏状态、logits、loss、grad 和参数状态：</p>
@@ -289,7 +292,7 @@
 
 <h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"></span><br><span class="line">torch.manual_seed(<span class="number">3</span>)</span><br><span class="line">policy = torch.nn.Parameter(torch.tensor([<span class="number">0.0</span>]))</span><br><span class="line">reference = torch.tensor([<span class="number">0.0</span>])</span><br><span class="line">optimizer = torch.optim.Adam([policy], lr=<span class="number">0.1</span>)</span><br><span class="line"></span><br><span class="line"><span class="keyword">for</span> _ <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">100</span>):</span><br><span class="line">    optimizer.zero_grad()</span><br><span class="line">    <span class="comment"># toy log probabilities for winner/loser</span></span><br><span class="line">    lpw = policy * <span class="number">2</span></span><br><span class="line">    lpl = policy * <span class="number">1</span></span><br><span class="line">    lrw = reference * <span class="number">2</span></span><br><span class="line">    lrl = reference * <span class="number">1</span></span><br><span class="line">    delta = (lpw-lrw)-(lpl-lrl)</span><br><span class="line">    loss = -torch.nn.functional.logsigmoid(<span class="number">1.0</span>*delta)</span><br><span class="line">    loss.backward()</span><br><span class="line">    optimizer.step()</span><br><span class="line"></span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;policy&quot;</span>, policy.item(), <span class="string">&quot;delta&quot;</span>, delta.item(), <span class="string">&quot;loss&quot;</span>, loss.item())</span><br><span class="line"><span class="keyword">assert</span> delta.item() &gt; <span class="number">0</span></span><br><span class="line"><span class="keyword">assert</span> torch.isfinite(loss)</span><br></pre></td></tr></table></figure>
 
-<p><strong>预期输出</strong>：policy 参数和 delta 提升，loss finite；这里 $\text{logprob}$ 是人工标量，不是语言模型序列 log likelihood。</p>
+<p><strong>预期输出</strong>：policy 参数和 delta 提升，loss finite；这里 <code>logprob</code> 是人工标量，不是语言模型序列 log likelihood。</p>
 <h2 id="实验、失败注入与常见误区"><a href="#实验、失败注入与常见误区" class="headerlink" title="实验、失败注入与常见误区"></a>实验、失败注入与常见误区</h2><h3 id="常见误区"><a href="#常见误区" class="headerlink" title="常见误区"></a>常见误区</h3><p><strong>常见误区</strong>：认为 DPO 只需要一个模型。它需要 policy 的训练副本与 frozen 或显式管理的 reference 副本；若共享参数但意外更新 reference，margin 会失去正常意义。</p>
 <p><strong>常见误区</strong>：把 margin 提升等同于偏好提升。真实数据噪声、长度偏差、重复 prompt 和模板 leak 都会让 margin 提升，但不能证明安全或人类偏好。</p>
 <h3 id="失败注入"><a href="#失败注入" class="headerlink" title="失败注入"></a>失败注入</h3><p>诊断注入：交换 winner&#x2F;loser，loss 应从低变高：</p>
@@ -298,7 +301,7 @@
 <p><strong>可观测结果</strong>：toy 的数值自检应满足三条定义：<code>policy == reference</code> 时任意正正β都得到 <code>log 2 ≈ 0.693147</code>；固定正 margin 时，<code>β=0.5/1/2/4</code> 对应 loss 单调为约 <code>0.4741/0.3133/0.1269/0.01815</code>；交换 winner&#x2F;loser 后 loss 从低变高。</p>
 <p>真实训练应注入 reference 随机初始化、错误模板和长度漏检，确认 margin 或 KL 指标会变化。若无法加载双份模型，至少先在 CPU toy 验证公式。</p>
 <h2 id="验收与下一篇"><a href="#验收与下一篇" class="headerlink" title="验收与下一篇"></a>验收与下一篇</h2><p>本篇可执行脚本：pytorch-training-code&#x2F;c20_dpo.py</p>
-<p><strong>初学者停止检查</strong>：能推导 winner&#x2F;loser 的 log ratio、解释 $\beta$ 和 reference 的作用、画出双份模型状态流。</p>
+<p><strong>初学者停止检查</strong>：能推导 winner&#x2F;loser 的 log ratio、解释 <code>β</code> 和 reference 的作用、画出双份模型状态流。</p>
 <p>完成标准：toy loss 能下降；winner margin 为正；reference 不参与梯度；held-out pair 能报告准确率和 log-margin。真实长度归一化、混合精度、GPU&#x2F;分布式不在 CPU smoke 范围内。</p>
 <p><strong>下一篇前置</strong>：理解无 critic 的成对优化后，进入 <a href="./21-ppo-grpo.md">21 — PPO&#x2F;GRPO</a>，下一篇会增加 rollout、advantage 和 KL。</p>
 <hr>
@@ -401,7 +404,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

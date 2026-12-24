@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：区分 rollout、reward、advantage、KL 和 policy ratio，理解 PPO 的 critic 与 GRPO 的组内基线，并用 tiny 数字验证 clipping 和 KL。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:55:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.351Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.257Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -250,7 +250,7 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>3.1k</span>
+      <span>2.9k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
@@ -275,15 +275,19 @@
 <h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：理解 DPO 的 reference、离散分布和 policy 梯度直觉；知道训练 rollout 与测试生成是不同状态。</p>
 <p>PPO 使用旧 policy rollout、critic 或 value model估计 advantage，再用 clipped objective 更新新 policy。GRPO 去掉或减少独立 critic，而是在同一 prompt 的多个 response 组内计算相对优势，具体实现仍依赖参考策略和奖励配置。</p>
 <p>CPU toy 可以验证组内标准化、ratio 和 clip；真实 rollout、reward model、GPU&#x2F;分布式批处理需要推理服务和验证集。</p>
-<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>PPO 中每个 token 或 response 由旧 policy $\pi_{\theta_{\text{old}}}$ 生成；新旧概率比：</p>
-<p>$$<br>\rho_t&#x3D;\frac{\pi_\theta(a_t|s_t)}<br>{\pi_{\theta_{\text{old}}}(a_t|s_t)}<br>$$</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>PPO 中每个 token 或 response 由旧 policy <code>π_&#123;θ_&#123;old&#125;&#125;</code> 生成；新旧概率比：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">ρ_t = (π_θ(a_t|s_t) / π_&#123;θ_&#123;old&#125;&#125;(a_t|s_t))</span><br></pre></td></tr></table></figure>
+
 <p>clipped surrogate：</p>
-<p>$$<br>L^{\text{CLIP}}&#x3D;<br>\mathbb{E}_t[<br>\min(\rho_t A_t,<br>\operatorname{clip}(\rho_t,1-\epsilon,1+\epsilon)A_t)]<br>$$</p>
-<p>$A_t&gt;0$ 鼓励提高概率，$A_t&lt;0$ 鼓励降低概率。clip 阻止一次更新把 policy 推得太远。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">L^&#123;CLIP&#125; = E_t[ min(ρ_t A_t, clip(ρ_t,1-ε,1+ε)A_t)]</span><br></pre></td></tr></table></figure>
+
+<p><code>A_t&gt;0</code> 鼓励提高概率，<code>A_t&lt;0</code> 鼓励降低概率。clip 阻止一次更新把 policy 推得太远。</p>
 <p>通常再加 KL penalty：</p>
-<p>$$<br>D_{\text{KL}}(\pi_\theta|\pi_{\text{ref}})<br>&#x3D;\sum_a\pi_\theta(a)\log\frac{\pi_\theta(a)}{\pi_{\text{ref}}(a)}<br>$$</p>
-<p>GRPO 对同一 prompt 的 $G$ 个 response 计算组内相对分数：</p>
-<p>$$<br>A_i&#x3D;\frac{R_i-\operatorname{mean}(R_{1:G})}<br>{\operatorname{std}(R_{1:G})+\epsilon}<br>$$</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">D_&#123;KL&#125;(π_θ||π_&#123;ref&#125;) = Σ_aπ_θ(a)log(π_θ(a) / π_&#123;ref&#125;(a))</span><br></pre></td></tr></table></figure>
+
+<p>GRPO 对同一 prompt 的 <code>G</code> 个 response 计算组内相对分数：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">A_i = (R_i-mean(R_&#123;1:G&#125;) / std(R_&#123;1:G&#125;)+ε)</span><br></pre></td></tr></table></figure>
+
 <p>这不是所有 GRPO 实现的唯一定义；某些实现使用 batch rank 或不除标准差。必须以配置和上游实现为准，不能把公式当作黑盒契约。</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">prompt</span><br><span class="line">-&gt; policy rollout G responses</span><br><span class="line">-&gt; reward/规则打分 [G]</span><br><span class="line">-&gt; advantage: PPO critic or GRPO group norm</span><br><span class="line">-&gt; old logp/new logp -&gt; ratio [G]</span><br><span class="line">-&gt; clipped objective + KL</span><br><span class="line">-&gt; policy grad</span><br></pre></td></tr></table></figure>
 
@@ -356,13 +360,13 @@
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/26-end-to-end-project/" rel="prev" title="PyTorch 模型训练系列 26 — 端到端复现：数据到可推理模型">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 26 — 端到端复现：数据到可推理模型
+                <a href="/2026/12/13/00-environment-and-minimal-validation/" rel="prev" title="PyTorch 模型训练系列 00 — 环境、实验基准与最小验证">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 00 — 环境、实验基准与最小验证
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/13/19-preference-reward-model/" rel="next" title="PyTorch 模型训练系列 19 — 偏好数据与 Reward Modeling">
-                  PyTorch 模型训练系列 19 — 偏好数据与 Reward Modeling <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/26-end-to-end-project/" rel="next" title="PyTorch 模型训练系列 26 — 端到端复现：数据到可推理模型">
+                  PyTorch 模型训练系列 26 — 端到端复现：数据到可推理模型 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -402,7 +406,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

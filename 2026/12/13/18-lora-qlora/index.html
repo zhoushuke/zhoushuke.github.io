@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：用低秩适配降低训练状态和显存成本，并解释合并、量化与精度限制。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:58:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.350Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.255Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -274,18 +274,21 @@
 
 <h2 id="概念概览：前置与边界"><a href="#概念概览：前置与边界" class="headerlink" title="概念概览：前置与边界"></a>概念概览：前置与边界</h2><p><strong>前置条件</strong>：理解线性层的矩阵乘法、参数冻结和梯度只在可训练参数上累积；知道量化改变存储或计算精度，而不是只改变权重形状。</p>
 <p>LoRA不修改全部模型参数，而是在选定线性层旁增加低秩增量：</p>
-<p>$$<br>W’&#x3D;W+\Delta W,\qquad<br>\Delta W&#x3D;BA<br>$$</p>
-<p>$W\in\mathbb R^{d_{\text{out}}\times d_{\text{in}}}$，$B\in\mathbb R^{d_{\text{out}}\times r}$，$A\in\mathbb R^{r\times d_{\text{in}}}$，rank $r\ll\min(d_{\text{in}},d_{\text{out}})$。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">W&#x27; = W+Δ W, Δ W = BA</span><br></pre></td></tr></table></figure>
+
+<p><code>W ∈ R^&#123;d_&#123;out&#125;× d_&#123;in&#125;&#125;</code>，<code>B ∈ R^&#123;d_&#123;out&#125;× r&#125;</code>，<code>A ∈ R^&#123;r× d_&#123;in&#125;&#125;</code>，rank <code>r≪min(d_&#123;in&#125;,d_&#123;out&#125;)</code>。</p>
 <p>原始参数仍需加载，冻结参数不参与梯度更新，但仍可能占用显存。LoRA的主要节省来自更少的梯度、optimizer状态和需要checkpoint的权重，不等于基座权重消失。</p>
-<p>常见target modules是attention的$q,k,v,o$投影，部分实现还支持MLP或输出投影。目标模块选择会改变可训练参数量和适配能力，不能只根据名称猜测。</p>
-<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>若输入 $x\in\mathbb R^{B\times S\times d_{\text{in}}}$：</p>
+<p>常见target modules是attention的<code>q,k,v,o</code>投影，部分实现还支持MLP或输出投影。目标模块选择会改变可训练参数量和适配能力，不能只根据名称猜测。</p>
+<h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>若输入 <code>x ∈ R^&#123;B× S× d_&#123;in&#125;&#125;</code>：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">frozen W: [dout, din] -&gt; xW^T</span><br><span class="line">LoRA A: [r, din]</span><br><span class="line">LoRA B: [dout, r]</span><br><span class="line">dx: x @ A^T -&gt; [B,S,r]</span><br><span class="line">delta: dx @ B^T -&gt; [B,S,dout]</span><br><span class="line">output: xW^T + scale * delta</span><br></pre></td></tr></table></figure>
 
-<p>可训练参数量不含冻结的$W$：</p>
-<p>$$<br>P_{\text{LoRA}}&#x3D;r(d_{\text{in}}+d_{\text{out}})<br>$$</p>
+<p>可训练参数量不含冻结的<code>W</code>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">P_&#123;LoRA&#125; = r(d_&#123;in&#125;+d_&#123;out&#125;)</span><br></pre></td></tr></table></figure>
+
 <p>多个target乘以层数。缩放通常是：</p>
-<p>$$<br>\Delta W&#x3D;\frac{\alpha}{r}BA<br>$$</p>
-<p>$\alpha$控制低秩更新幅度；它不是学习率，也不能脱离$A&#x2F;B$初始化和学习率解释。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">Δ W = (α / r)BA</span><br></pre></td></tr></table></figure>
+
+<p><code>α</code>控制低秩更新幅度；它不是学习率，也不能脱离<code>A/B</code>初始化和学习率解释。</p>
 <p>合并时：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">W_merged = W + alpha/r * BA</span><br></pre></td></tr></table></figure>
 
@@ -297,7 +300,8 @@
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">量化的冻结base weight（低位存储）</span><br><span class="line">  + dequantization activation（临时或按块）</span><br><span class="line">  + LoRA A/B</span><br><span class="line">  + LoRA gradient</span><br><span class="line">  + LoRA Adam states</span><br><span class="line">  + activations</span><br><span class="line">  + communication buffers</span><br></pre></td></tr></table></figure>
 
 <p>峰值显存近似：</p>
-<p>$$<br>M_{\text{total}}<br>\approx M_{\text{base}}<br>+M_{\text{LoRA}}<br>+M_{\text{adapter grad&#x2F;optim}}<br>+M_{\text{activation}}<br>+M_{\text{scratch}}<br>$$</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">M_&#123;total&#125; ≈ M_&#123;base&#125; +M_&#123;LoRA&#125; +M_&#123;adapter grad/optim&#125; +M_&#123;activation&#125; +M_&#123;scratch&#125;</span><br></pre></td></tr></table></figure>
+
 <p>量化基座主要降低参数存储，但若反量化后参与高精度计算，临时张量仍占显存；量化误差、double quant、分页optimizer和计算dtype都会影响真实峰值。</p>
 <h2 id="实验、失败注入与常见误区"><a href="#实验、失败注入与常见误区" class="headerlink" title="实验、失败注入与常见误区"></a>实验、失败注入与常见误区</h2><h3 id="正常实验"><a href="#正常实验" class="headerlink" title="正常实验"></a>正常实验</h3><p>正常实验固定相同数据、模板和seed，比较：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">full finetune</span><br><span class="line">LoRA r=8</span><br><span class="line">LoRA r=16</span><br><span class="line">QLoRA r=16</span><br></pre></td></tr></table></figure>
@@ -375,8 +379,8 @@
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/13/23-observability/" rel="next" title="PyTorch 模型训练系列 23 — 训练可观测性">
-                  PyTorch 模型训练系列 23 — 训练可观测性 <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/24-export-inference/" rel="next" title="PyTorch 模型训练系列 24 — 权重导出与推理验证">
+                  PyTorch 模型训练系列 24 — 权重导出与推理验证 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -416,7 +420,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

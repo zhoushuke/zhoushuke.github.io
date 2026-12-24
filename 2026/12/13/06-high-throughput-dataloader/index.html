@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：降低 data wait，把分片、shuffle、prefetch 与 worker 故障纳入单步吞吐模型。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:56:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.342Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.247Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -276,9 +276,11 @@
 <p>高吞吐不是把 <code>num_workers</code> 无限调大，也不是只看磁盘带宽。数据迭代器的目标是让下一批数据在 GPU 等待前已经准备好，并且任何慢或坏 worker 不会破坏全局 step。</p>
 <p>本篇先用 CPU 队列和单 GPU&#x2F;CPU toy 建模等待；PyTorch pin memory、异步 Dataloader、远程存储和多节点网络需要真实设备测量。</p>
 <h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>单个 step 的时间近似：</p>
-<p>$$<br>T_{\text{step}}\approx<br>T_{\text{data}}+T_{\text{h2d}}+<br>T_{\text{fwd}}+T_{\text{bwd}}+T_{\text{comm}}<br>$$</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">T_&#123;step&#125; ≈ T_&#123;data&#125;+T_&#123;h2d&#125;+ T_&#123;fwd&#125;+T_&#123;bwd&#125;+T_&#123;comm&#125;</span><br></pre></td></tr></table></figure>
+
 <p>data wait 是下一批准备与训练计算重叠失败时的空闲：</p>
-<p>$$<br>T_{\text{wait}}\approx<br>\max(0,T_{\text{next batch}}-T_{\text{compute}})<br>$$</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">T_&#123;wait&#125; ≈ max(0,T_&#123;next batch&#125;-T_&#123;compute&#125;)</span><br></pre></td></tr></table></figure>
+
 <p>prefetch 数量越大，进程提前准备的 batch 越多；代价是内存占用、shuffle 随机游标和失败恢复。pin memory 可加速 CPU 到 GPU，但仍受 H2D 带宽、分页和内存容量约束。</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">global dataset</span><br><span class="line">  -&gt; deterministic global shuffle</span><br><span class="line">  -&gt; split: rank0 shard / rank1 shard</span><br><span class="line">  -&gt; workers: decode [w0 w1 w2 w3]</span><br><span class="line">  -&gt; prefetch queue</span><br><span class="line">  -&gt; batch assembly [B,V]</span><br><span class="line">  -&gt; H2D</span><br><span class="line">  -&gt; GPU forward/backward</span><br></pre></td></tr></table></figure>
 
@@ -292,8 +294,9 @@
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">step median / p95</span><br><span class="line">data wait</span><br><span class="line">H2D time</span><br><span class="line">worker CPU</span><br><span class="line">memory</span><br><span class="line">throughput tokens/s</span><br></pre></td></tr></table></figure>
 
 <p>不要只比较平均值，因为 worker 阻塞通常表现为尾部 p95&#x2F;p99。吞吐公式可用：</p>
-<p>$$<br>\text{tokens&#x2F;s}&#x3D;\frac{B\cdot L}{T_{\text{step}}}<br>$$</p>
-<p>其中 $B$ 是 global batch size，$L$ 是有效 token 长度。过大的 batch 可能提高每步吞吐，但改变 loss trajectory，需要在 09 篇的可复现实验中一起控制。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">tokens/s = (B· L / T_&#123;step&#125;)</span><br></pre></td></tr></table></figure>
+
+<p>其中 <code>B</code> 是 global batch size，<code>L</code> 是有效 token 长度。过大的 batch 可能提高每步吞吐，但改变 loss trajectory，需要在 09 篇的可复现实验中一起控制。</p>
 <h3 id="失败注入"><a href="#失败注入" class="headerlink" title="失败注入"></a>失败注入</h3><p>失败注入：故意让一个 worker 休眠或抛出异常，观察主进程是否超时、是否重启、是否静默少一个 batch。</p>
 <figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">def</span> <span class="title function_">decode_or_fail</span>(<span class="params">i, bad_index=-<span class="number">1</span></span>):</span><br><span class="line">    <span class="keyword">if</span> i == bad_index:</span><br><span class="line">        <span class="keyword">raise</span> RuntimeError(<span class="string">&quot;injected decode failure&quot;</span>)</span><br><span class="line">    <span class="keyword">return</span> i</span><br><span class="line"></span><br><span class="line"><span class="keyword">try</span>:</span><br><span class="line">    decode_or_fail(<span class="number">3</span>, bad_index=<span class="number">3</span>)</span><br><span class="line"><span class="keyword">except</span> RuntimeError <span class="keyword">as</span> exc:</span><br><span class="line">    <span class="built_in">print</span>(<span class="string">&quot;expected failure:&quot;</span>, exc)</span><br><span class="line"><span class="keyword">else</span>:</span><br><span class="line">    <span class="keyword">raise</span> AssertionError(<span class="string">&quot;fault injection did not fire&quot;</span>)</span><br></pre></td></tr></table></figure>
 
@@ -358,13 +361,13 @@
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/07-gpu-memory-optimization/" rel="prev" title="PyTorch 模型训练系列 07 — GPU 显存拆解与优化">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 07 — GPU 显存拆解与优化
+                <a href="/2026/12/13/08-mixed-precision-stability/" rel="prev" title="PyTorch 模型训练系列 08 — Mixed precision 与训练稳定性">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 08 — Mixed precision 与训练稳定性
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/13/15-elastic-training-recovery/" rel="next" title="PyTorch 模型训练系列 15 — 弹性训练与故障恢复">
-                  PyTorch 模型训练系列 15 — 弹性训练与故障恢复 <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/09-reproducible-pretraining/" rel="next" title="PyTorch 模型训练系列 09 — 第一个可复现预训练实验">
+                  PyTorch 模型训练系列 09 — 第一个可复现预训练实验 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -404,7 +407,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">

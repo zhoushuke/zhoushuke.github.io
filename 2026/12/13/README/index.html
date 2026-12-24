@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#222" media="(prefers-color-scheme: dark)"><meta name="generator" content="Hexo 6.2.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+
+<link rel="stylesheet" href="/css/main.css">
+
+<link rel="stylesheet" href="https://fonts.loli.net/css?family=Lato:300,300italic,400,400italic,700,700italic%7CRoboto+Mono:300,300italic,400,400italic,700,700italic&display=swap&subset=latin,latin-ext">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" integrity="sha256-5eIC48iZUHmSlSUz9XtjRyK2mzQkHScZY1WdMaoz74E=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/3.1.1/animate.min.css" integrity="sha256-PR7ttpcvz8qrF57fur/yAx1qXMFJeJFiA6pSzWi0OIE=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"zhoushuke.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":true,"version":"8.21.1","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"copycode":{"enable":true,"style":"mac"},"fold":{"enable":true,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":false,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":false,"nav":null},"stickytabs":false,"motion":{"enable":true,"async":false,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"prism":false,"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"},"path":"/search.xml","localsearch":{"enable":true,"top_n_per_article":1,"unescape":false,"preload":false}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="本系列从零实现一个可训练、可评测、可恢复并能逐步扩展的PyTorch 模型训练系统。目标不是调用一个高度封装的 Trainer，而是理解模型、数据、优化、checkpoint、分布式并行和后训练如何组成完整链路。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="基于 PyTorch 实现模型训练完整系列">
+<meta property="og:url" content="https://zhoushuke.github.io/2026/12/13/README/index.html">
+<meta property="og:site_name" content="Z.S.K.&#39;s Records">
+<meta property="og:description" content="本系列从零实现一个可训练、可评测、可恢复并能逐步扩展的PyTorch 模型训练系统。目标不是调用一个高度封装的 Trainer，而是理解模型、数据、优化、checkpoint、分布式并行和后训练如何组成完整链路。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-13T12:54:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T06:03:41.391Z">
+<meta property="article:author" content="周淑科">
+<meta property="article:tag" content="AI-Infra">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://zhoushuke.github.io/2026/12/13/README/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":"","permalink":"https://zhoushuke.github.io/2026/12/13/README/","path":"2026/12/13/README/","title":"基于 PyTorch 实现模型训练完整系列"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>基于 PyTorch 实现模型训练完整系列 | Z.S.K.'s Records</title>
+  
+
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage" class="use-motion">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">Z.S.K.'s Records</p>
+      <i class="logo-line"></i>
+    </a>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+        <i class="fa fa-search fa-fw fa-lg"></i>
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="fa fa-home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/ZSK-Profile.pdf" rel="section"><i class="fa fa-user fa-fw"></i>简历</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="fa fa-tags fa-fw"></i>标签</a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="fa fa-th fa-fw"></i>分类</a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="fa fa-archive fa-fw"></i>归档</a></li><li class="menu-item menu-item-commonweal"><a href="/404.html" rel="section"><i class="fa fa-heartbeat fa-fw"></i>公益 404</a></li>
+      <li class="menu-item menu-item-search">
+        <a role="button" class="popup-trigger"><i class="fa fa-search fa-fw"></i>搜索
+        </a>
+      </li>
+  </ul>
+</nav>
+
+
+
+  <div class="search-pop-overlay">
+    <div class="popup search-popup">
+      <div class="search-header">
+        <span class="search-icon">
+          <i class="fa fa-search"></i>
+        </span>
+        <div class="search-input-container">
+          <input autocomplete="off" autocapitalize="off" maxlength="80"
+                placeholder="搜索..." spellcheck="false"
+                type="search" class="search-input">
+        </div>
+        <span class="popup-btn-close" role="button">
+          <i class="fa fa-times-circle"></i>
+        </span>
+      </div>
+      <div class="search-result-container">
+        <div class="search-result-icon">
+          <i class="fa fa-spinner fa-pulse fa-5x"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%AD%A6%E4%B9%A0%E7%9B%AE%E6%A0%87"><span class="nav-number">1.</span> <span class="nav-text">学习目标</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%8E%A8%E8%8D%90%E8%B5%B7%E7%82%B9"><span class="nav-number">2.</span> <span class="nav-text">推荐起点</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%98%B6%E6%AE%B5%E4%B8%80%EF%BC%9A%E5%89%8D%E7%BD%AE%E5%9F%BA%E7%A1%80%E4%B8%8E%E6%9C%80%E5%B0%8F%E7%B3%BB%E7%BB%9F"><span class="nav-number">3.</span> <span class="nav-text">阶段一：前置基础与最小系统</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%98%B6%E6%AE%B5%E4%BA%8C%EF%BC%9A%E9%A2%84%E8%AE%AD%E7%BB%83%E7%B3%BB%E7%BB%9F"><span class="nav-number">4.</span> <span class="nav-text">阶段二：预训练系统</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%98%B6%E6%AE%B5%E4%B8%89%EF%BC%9A%E5%88%86%E5%B8%83%E5%BC%8F%E9%A2%84%E8%AE%AD%E7%BB%83"><span class="nav-number">5.</span> <span class="nav-text">阶段三：分布式预训练</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%98%B6%E6%AE%B5%E5%9B%9B%EF%BC%9A%E5%90%8E%E8%AE%AD%E7%BB%83"><span class="nav-number">6.</span> <span class="nav-text">阶段四：后训练</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%98%B6%E6%AE%B5%E4%BA%94%EF%BC%9A%E5%B7%A5%E7%A8%8B%E9%97%AD%E7%8E%AF"><span class="nav-number">7.</span> <span class="nav-text">阶段五：工程闭环</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%AF%8F%E7%AF%87%E7%9A%84%E5%9B%BA%E5%AE%9A%E7%BB%93%E6%9E%84"><span class="nav-number">8.</span> <span class="nav-text">每篇的固定结构</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%8F%AF%E6%89%A7%E8%A1%8C%E4%BB%A3%E7%A0%81%E4%B8%8E%E8%87%AA%E6%A3%80"><span class="nav-number">9.</span> <span class="nav-text">可执行代码与自检</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%B8%8D%E5%BB%BA%E8%AE%AE%E5%9C%A8%E5%89%8D-4-%E7%AF%87%E5%81%9A%E7%9A%84%E4%BA%8B"><span class="nav-number">10.</span> <span class="nav-text">不建议在前 4 篇做的事</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%88%9D%E5%AD%A6%E8%80%85%E5%89%8D%E7%BD%AE%E9%97%A8%E6%A7%9B"><span class="nav-number">11.</span> <span class="nav-text">初学者前置门槛</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%B0%8F%E6%A8%A1%E5%9E%8B%E4%BC%98%E5%85%88%E5%AD%A6%E4%B9%A0%E9%98%B6%E6%A2%AF"><span class="nav-number">12.</span> <span class="nav-text">小模型优先学习阶梯</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%B8%80%E7%AF%87%E6%96%87%E7%AB%A0%E7%9A%84%E5%AE%8C%E6%88%90%E5%AE%9A%E4%B9%89"><span class="nav-number">13.</span> <span class="nav-text">一篇文章的完成定义</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%BD%93%E5%89%8D%E7%AC%AC%E4%B8%80%E7%AF%87"><span class="nav-number">14.</span> <span class="nav-text">当前第一篇</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%96%87%E7%AB%A0%E7%9B%B4%E6%8E%A5%E8%B7%AF%E5%BE%84%EF%BC%8801%E2%80%9326%EF%BC%89"><span class="nav-number">15.</span> <span class="nav-text">文章直接路径（01–26）</span></a></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+    <img class="site-author-image" itemprop="image" alt="周淑科"
+      src="/images/avatar.gif">
+  <p class="site-author-name" itemprop="name">周淑科</p>
+  <div class="site-description" itemprop="description">Better Later Than Never</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">263</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">17</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="cc-license animated" itemprop="license">
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" class="cc-opacity" rel="noopener" target="_blank"><img src="https://cdnjs.cloudflare.com/ajax/libs/creativecommons-vocabulary/2020.11.3/assets/license_badges/small/by_nc_sa.svg" alt="Creative Commons"></a>
+  </div>
+
+        </div>
+      </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://zhoushuke.github.io/2026/12/13/README/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="周淑科">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="Z.S.K.'s Records">
+      <meta itemprop="description" content="Better Later Than Never">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="基于 PyTorch 实现模型训练完整系列 | Z.S.K.'s Records">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          基于 PyTorch 实现模型训练完整系列
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+
+      <time title="创建时间：2026-12-13 20:54:00" itemprop="dateCreated datePublished" datetime="2026-12-13T20:54:00+08:00">2026-12-13</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/AI-Infra/" itemprop="url" rel="index"><span itemprop="name">AI-Infra</span></a>
+        </span>
+    </span>
+
+  
+    <span class="post-meta-item" title="阅读次数" id="busuanzi_container_page_pv">
+      <span class="post-meta-item-icon">
+        <i class="far fa-eye"></i>
+      </span>
+      <span class="post-meta-item-text">阅读次数：</span>
+      <span id="busuanzi_value_page_pv"></span>
+    </span>
+    <span class="post-meta-break"></span>
+    <span class="post-meta-item" title="本文字数">
+      <span class="post-meta-item-icon">
+        <i class="far fa-file-word"></i>
+      </span>
+      <span class="post-meta-item-text">本文字数：</span>
+      <span>3.9k</span>
+    </span>
+    <span class="post-meta-item" title="阅读时长">
+      <span class="post-meta-item-icon">
+        <i class="far fa-clock"></i>
+      </span>
+      <span class="post-meta-item-text">阅读时长 &asymp;</span>
+      <span>4 分钟</span>
+    </span>
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>本系列从零实现一个可训练、可评测、可恢复并能逐步扩展的<br>PyTorch 模型训练系统。目标不是调用一个高度封装的 Trainer，<br>而是理解模型、数据、优化、checkpoint、分布式并行和后训练<br>如何组成完整链路。</p>
+</blockquote>
+<span id="more"></span>
+
+<h2 id="学习目标"><a href="#学习目标" class="headerlink" title="学习目标"></a>学习目标</h2><p>本系列完成后，你应能独立回答并实现：</p>
+<ol>
+<li>一个模型的前向、反向、loss 和参数更新如何落到代码？</li>
+<li>数据从原始文本到训练 batch 中经历了哪些步骤？</li>
+<li>显存里参数、梯度、激活、优化器状态分别占多少？</li>
+<li>checkpoint 如何保存训练状态并恢复到相同或不同并行布局？</li>
+<li>DDP、FSDP、Tensor Parallel 和 Pipeline Parallel 各解决什么问题？</li>
+<li>SFT、DPO、GRPO 分别修改了训练目标和系统资源结构？</li>
+<li>如何把一次训练实验做到可复现、可观测和可故障恢复？</li>
+</ol>
+<h2 id="推荐起点"><a href="#推荐起点" class="headerlink" title="推荐起点"></a>推荐起点</h2><p>初学者不建议直接从分布式训练或 GRPO 开始。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">第 0 阶段：Python、矩阵、PyTorch Tensor/Autograd</span><br><span class="line">第 1 阶段：CPU 上跑通小模型和最小训练循环</span><br><span class="line">第 2 阶段：单卡预训练、数据管道和稳定性</span><br><span class="line">第 3 阶段：多卡训练和弹性恢复</span><br><span class="line">第 4 阶段：SFT、偏好对齐和强化后训练</span><br><span class="line">第 5 阶段：评测、部署和完整工程闭环</span><br></pre></td></tr></table></figure>
+
+<p>第一篇实验建议以 1M–10M 参数模型为基准。<br>不追求第一次就训练一个真实的大模型，而是先证明：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">模型能构造</span><br><span class="line">loss 能下降</span><br><span class="line">checkpoint 能保存</span><br><span class="line">进程能恢复</span><br><span class="line">指标能复现</span><br></pre></td></tr></table></figure>
+
+<h2 id="阶段一：前置基础与最小系统"><a href="#阶段一：前置基础与最小系统" class="headerlink" title="阶段一：前置基础与最小系统"></a>阶段一：前置基础与最小系统</h2><table>
+<thead>
+<tr>
+<th>篇号</th>
+<th>标题</th>
+<th>核心内容</th>
+<th>结束时应能做到</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>00</td>
+<td>环境、实验基准与最小验证</td>
+<td>Tensor、版本锁定、CPU 单元、日志、配置</td>
+<td>运行最小 Autograd 和保存配置</td>
+</tr>
+<tr>
+<td>01</td>
+<td>从文本到 next-token logits</td>
+<td>Tokenizer、Embedding、位置编码、模型输入</td>
+<td>把一段文本送入模型并得到 logits</td>
+</tr>
+<tr>
+<td>02</td>
+<td>手写 GPT 风格 Transformer</td>
+<td>Attention、QKV、Mask、FFN、残差、Norm</td>
+<td>用 PyTorch 实现并验证 forward</td>
+</tr>
+<tr>
+<td>03</td>
+<td>Cross-entropy 与反向传播</td>
+<td>causal shift、loss mask、梯度累积</td>
+<td>手动跑通一次完整 forward&#x2F;backward</td>
+</tr>
+<tr>
+<td>04</td>
+<td>最小可恢复训练循环</td>
+<td>Dataset、DataLoader、优化器、scheduler、checkpoint</td>
+<td>中断后从 step 恢复训练</td>
+</tr>
+</tbody></table>
+<h2 id="阶段二：预训练系统"><a href="#阶段二：预训练系统" class="headerlink" title="阶段二：预训练系统"></a>阶段二：预训练系统</h2><table>
+<thead>
+<tr>
+<th>篇号</th>
+<th>标题</th>
+<th>核心内容</th>
+<th>结束时应能做到</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>05</td>
+<td>预训练数据管道</td>
+<td>去重、过滤、质量分层、pack、data mixture</td>
+<td>生成可审计的数据清单</td>
+</tr>
+<tr>
+<td>06</td>
+<td>高吞吐数据迭代器</td>
+<td>IterableDataset、分片、shuffle、prefetch</td>
+<td>监控 data wait 和数据吞吐</td>
+</tr>
+<tr>
+<td>07</td>
+<td>显存拆解与优化</td>
+<td>参数、梯度、激活、优化器、checkpoint</td>
+<td>解释某模型的显存构成</td>
+</tr>
+<tr>
+<td>08</td>
+<td>训练稳定性</td>
+<td>Mixed precision、grad clip、loss scaling、异常熔断</td>
+<td>诊断 NaN、梯度爆炸和 loss spike</td>
+</tr>
+<tr>
+<td>09</td>
+<td>第一个可复现预训练实验</td>
+<td>固定种子、配置、数据哈希、评测和指标</td>
+<td>小模型训练产生可复现指标</td>
+</tr>
+</tbody></table>
+<h2 id="阶段三：分布式预训练"><a href="#阶段三：分布式预训练" class="headerlink" title="阶段三：分布式预训练"></a>阶段三：分布式预训练</h2><table>
+<thead>
+<tr>
+<th>篇号</th>
+<th>标题</th>
+<th>核心内容</th>
+<th>结束时应能做到</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>10</td>
+<td>DDP 与进程组</td>
+<td>rank、world size、NCCL、梯度同步</td>
+<td>在多 GPU 上实现 DDP</td>
+</tr>
+<tr>
+<td>11</td>
+<td>FSDP&#x2F;ZeRO 显存切分</td>
+<td>参数、梯度和优化器分片</td>
+<td>实现和压测 FSDP</td>
+</tr>
+<tr>
+<td>12</td>
+<td>Tensor Parallel 与 Pipeline Parallel</td>
+<td>矩阵切分、microbatch、1F1B</td>
+<td>解释 TP&#x2F;PP 的通信和时间</td>
+</tr>
+<tr>
+<td>13</td>
+<td>异构并行布局</td>
+<td>DP&#x2F;TP&#x2F;PP&#x2F;EP&#x2F;CP 组合、rank mapping</td>
+<td>生成合理的并行配置</td>
+</tr>
+<tr>
+<td>14</td>
+<td>通信与数据重叠</td>
+<td>prefetch、collective、trace、慢节点</td>
+<td>做一次训练 step 的时间分解</td>
+</tr>
+<tr>
+<td>15</td>
+<td>弹性训练与容错</td>
+<td>节点故障、分布式 checkpoint、resharding</td>
+<td>注入故障并恢复到有效 step</td>
+</tr>
+</tbody></table>
+<h2 id="阶段四：后训练"><a href="#阶段四：后训练" class="headerlink" title="阶段四：后训练"></a>阶段四：后训练</h2><table>
+<thead>
+<tr>
+<th>篇号</th>
+<th>标题</th>
+<th>核心内容</th>
+<th>结束时应能做到</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>16</td>
+<td>Chat 模板与指令数据</td>
+<td>多轮结构、special token、loss mask</td>
+<td>构造可审计的 SFT 数据集</td>
+</tr>
+<tr>
+<td>17</td>
+<td>全参数 SFT</td>
+<td>指令微调、学习率、batch、评测</td>
+<td>复现一次小规模 SFT</td>
+</tr>
+<tr>
+<td>18</td>
+<td>LoRA 与 QLoRA</td>
+<td>低秩适配、量化、合并和成本对比</td>
+<td>对比全量与参数高效微调</td>
+</tr>
+<tr>
+<td>19</td>
+<td>偏好数据与 Reward Model</td>
+<td>成对偏好、Bradley-Terry、质量漂移</td>
+<td>实现并评测 reward model</td>
+</tr>
+<tr>
+<td>20</td>
+<td>DPO</td>
+<td>参考模型、beta、margin、训练目标</td>
+<td>实现一个可运行 DPO trainer</td>
+</tr>
+<tr>
+<td>21</td>
+<td>PPO&#x2F;GRPO</td>
+<td>rollout、advantage、KL、Critic</td>
+<td>理解并实现一个最小强化后训练循环</td>
+</tr>
+</tbody></table>
+<h2 id="阶段五：工程闭环"><a href="#阶段五：工程闭环" class="headerlink" title="阶段五：工程闭环"></a>阶段五：工程闭环</h2><table>
+<thead>
+<tr>
+<th>篇号</th>
+<th>标题</th>
+<th>核心内容</th>
+<th>结束时应能做到</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>22</td>
+<td>模型评测体系</td>
+<td>perplexity、下游任务、偏好和数据泄漏</td>
+<td>建立统一评测入口</td>
+</tr>
+<tr>
+<td>23</td>
+<td>训练可观测性</td>
+<td>loss、grad、吞吐、MFU、NCCL、存储</td>
+<td>建立训练 dashboard 和告警</td>
+</tr>
+<tr>
+<td>24</td>
+<td>权重导出与推理验证</td>
+<td>checkpoint、Hugging Face 格式、KV Cache</td>
+<td>从训练权重启动推理</td>
+</tr>
+<tr>
+<td>25</td>
+<td>数据回流与持续迭代</td>
+<td>错误筛选、curriculum、reject sampling</td>
+<td>把线上问题变成下一轮数据</td>
+</tr>
+<tr>
+<td>26</td>
+<td>综合实验：数据到可推理模型</td>
+<td>完整预训练、SFT、对齐和部署</td>
+<td>提交可复现的端到端仓库</td>
+</tr>
+</tbody></table>
+<h2 id="每篇的固定结构"><a href="#每篇的固定结构" class="headerlink" title="每篇的固定结构"></a>每篇的固定结构</h2><p>00–26 共 27 篇正文统一采用以下五个二级小节：</p>
+<ol>
+<li><code>## 概念概览：前置与边界</code></li>
+<li><code>## 最小机制：公式与状态流</code></li>
+<li><code>## 实现：可运行 toy</code></li>
+<li><code>## 实验、失败注入与常见误区</code></li>
+<li><code>## 验收与下一篇</code></li>
+</ol>
+<p>00 与 26 篇可在上述父节下保留三级子节，用于容纳原有编号内容和仓库骨架说明。</p>
+<h2 id="可执行代码与自检"><a href="#可执行代码与自检" class="headerlink" title="可执行代码与自检"></a>可执行代码与自检</h2><p><code>pytorch-training-code/</code> 存放与 00–26 篇一一对应的 27 个 CPU 可执行示例（即 27 篇文章 Markdown；本 README 是系列索引），每篇文章在验收小节列出对应脚本。运行全部示例及文章标题一致性检查：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">cd</span> pytorch-training-code</span><br><span class="line">./check.sh</span><br></pre></td></tr></table></figure>
+
+<p>其中 <code>run_all.py</code> 逐进程运行 27 个 <code>c*.py</code> 并调用 <code>check_headings.py</code> 校验 27 篇文章的 H2 标题与顺序。全部示例在 CPU 上运行；gloo <code>world_size=2</code> 集合通信语义已验证，NCCL&#x2F;GPU&#x2F;多机未验证。</p>
+<h2 id="不建议在前-4-篇做的事"><a href="#不建议在前-4-篇做的事" class="headerlink" title="不建议在前 4 篇做的事"></a>不建议在前 4 篇做的事</h2><ul>
+<li>不一开始引入分布式。</li>
+<li>不一开始使用真实 7B&#x2F;70B 模型。</li>
+<li>不把框架封装和底层原理混在同一篇。</li>
+<li>不用只有启动成功没有指标的方式验收。</li>
+<li>不把 checkpoint 只理解成保存权重。</li>
+</ul>
+<h2 id="初学者前置门槛"><a href="#初学者前置门槛" class="headerlink" title="初学者前置门槛"></a>初学者前置门槛</h2><p>开始第 01 篇前，确认你能独立完成以下最小能力：</p>
+<ol>
+<li>用 PyTorch 创建 <code>Tensor</code>，理解 <code>shape/dtype/device</code> 和广播。</li>
+<li>使用 <code>Embedding</code>、<code>Linear</code>、<code>LayerNorm</code> 完成一次前向。</li>
+<li>对标量 loss 调用 <code>backward()</code>，读取一个参数的 <code>.grad</code>。</li>
+<li>使用 <code>optimizer.step()</code> 与 <code>zero_grad(set_to_none=True)</code>。</li>
+<li>用 <code>assert</code> 验证 shape、有限值和一个可复现输出。</li>
+</ol>
+<p>未满足以上门槛时，先运行第 00 篇和本目录中的 CPU smoke，不要直接进入 DDP、FSDP 或强化后训练。</p>
+<h2 id="小模型优先学习阶梯"><a href="#小模型优先学习阶梯" class="headerlink" title="小模型优先学习阶梯"></a>小模型优先学习阶梯</h2><figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">阶段 A：CPU toy，模型参数不超过百万级，验证形状、公式和状态</span><br><span class="line">阶段 B：单卡小模型，验证 loss、梯度、checkpoint 和指标下降</span><br><span class="line">阶段 C：2 卡 DDP smoke，验证梯度一致性和 process group</span><br><span class="line">阶段 D：单机 FSDP/TP/PP 或组合并行，验证分片与通信</span><br><span class="line">阶段 E：小规模 SFT/DPO，验证数据 mask 和 held-out 指标</span><br><span class="line">阶段 F：再评估是否需要扩大模型、数据或节点规模</span><br></pre></td></tr></table></figure>
+
+<p>每次只增加一个变量：先增加参数，再增加 batch，再增加并行，再增加训练时长。不要同时改变模型、数据、优化器和并行布局。</p>
+<h2 id="一篇文章的完成定义"><a href="#一篇文章的完成定义" class="headerlink" title="一篇文章的完成定义"></a>一篇文章的完成定义</h2><p>只有同时满足以下条件，才认为一篇内容完成：</p>
+<ul>
+<li>概念概览、机制公式和实现示例有明确分层。</li>
+<li>至少一条核心公式解释了变量、形状和数值含义。</li>
+<li>输入、hidden&#x2F;logits&#x2F;loss&#x2F;grad&#x2F;optimizer state 的形状与状态变化可见。</li>
+<li>包含可运行的 CPU 或单卡 toy；硬件限制明确区分 smoke 与 GPU&#x2F;NCCL 验证。</li>
+<li>文章里的代码块必须能被对应 <code>c*.py</code> 覆盖并通过 <code>run_all.py</code>。</li>
+<li>包含预期输出或 assertion、常见误区、失败注入和初学者停止检查。</li>
+<li>明确前置篇和下一篇，不伪造生产实践或公开报告结论。</li>
+</ul>
+<h2 id="当前第一篇"><a href="#当前第一篇" class="headerlink" title="当前第一篇"></a>当前第一篇</h2><p><a href="./00-environment-and-minimal-validation.md">00 — 环境、实验基准与最小验证</a></p>
+<h2 id="文章直接路径（01–26）"><a href="#文章直接路径（01–26）" class="headerlink" title="文章直接路径（01–26）"></a>文章直接路径（01–26）</h2><table>
+<thead>
+<tr>
+<th>篇号</th>
+<th>文章路径</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>01</td>
+<td><a href="./01-token-to-logits.md">从文本到 next-token logits</a></td>
+</tr>
+<tr>
+<td>02</td>
+<td><a href="./02-gpt-transformer.md">手写 GPT 风格 Transformer</a></td>
+</tr>
+<tr>
+<td>03</td>
+<td><a href="./03-loss-autograd-gradient.md">Cross-entropy、因果 shift、Autograd 与梯度累积</a></td>
+</tr>
+<tr>
+<td>04</td>
+<td><a href="./04-recoverable-training-loop.md">最小可恢复训练循环</a></td>
+</tr>
+<tr>
+<td>05</td>
+<td><a href="./05-pretraining-data-pipeline.md">预训练数据管道</a></td>
+</tr>
+<tr>
+<td>06</td>
+<td><a href="./06-high-throughput-dataloader.md">高吞吐数据迭代器</a></td>
+</tr>
+<tr>
+<td>07</td>
+<td><a href="./07-gpu-memory-optimization.md">GPU 显存拆解与优化</a></td>
+</tr>
+<tr>
+<td>08</td>
+<td><a href="./08-mixed-precision-stability.md">Mixed precision 与训练稳定性</a></td>
+</tr>
+<tr>
+<td>09</td>
+<td><a href="./09-reproducible-pretraining.md">第一个可复现预训练实验</a></td>
+</tr>
+<tr>
+<td>10</td>
+<td><a href="./10-pytorch-ddp.md">PyTorch DDP 与进程组</a></td>
+</tr>
+<tr>
+<td>11</td>
+<td><a href="./11-fsdp-zero.md">FSDP&#x2F;ZeRO 显存切分</a></td>
+</tr>
+<tr>
+<td>12</td>
+<td><a href="./12-tensor-pipeline-parallel.md">Tensor Parallel 与 Pipeline Parallel</a></td>
+</tr>
+<tr>
+<td>13</td>
+<td><a href="./13-parallel-layout.md">DP&#x2F;TP&#x2F;PP&#x2F;EP&#x2F;CP 并行布局选择</a></td>
+</tr>
+<tr>
+<td>14</td>
+<td><a href="./14-compute-communication-overlap.md">计算、通信与数据重叠</a></td>
+</tr>
+<tr>
+<td>15</td>
+<td><a href="./15-elastic-training-recovery.md">弹性训练与故障恢复</a></td>
+</tr>
+<tr>
+<td>16</td>
+<td><a href="./16-chat-template-sft-data.md">Chat 模板与指令数据</a></td>
+</tr>
+<tr>
+<td>17</td>
+<td><a href="./17-sft.md">全参数监督微调（SFT）</a></td>
+</tr>
+<tr>
+<td>18</td>
+<td><a href="./18-lora-qlora.md">LoRA 与 QLoRA</a></td>
+</tr>
+<tr>
+<td>19</td>
+<td><a href="./19-preference-reward-model.md">偏好数据与 Reward Modeling</a></td>
+</tr>
+<tr>
+<td>20</td>
+<td><a href="./20-dpo.md">Direct Preference Optimization（DPO）</a></td>
+</tr>
+<tr>
+<td>21</td>
+<td><a href="./21-ppo-grpo.md">PPO&#x2F;GRPO 与强化后训练</a></td>
+</tr>
+<tr>
+<td>22</td>
+<td><a href="./22-evaluation.md">模型评测体系</a></td>
+</tr>
+<tr>
+<td>23</td>
+<td><a href="./23-observability.md">训练可观测性</a></td>
+</tr>
+<tr>
+<td>24</td>
+<td><a href="./24-export-inference.md">权重导出与推理验证</a></td>
+</tr>
+<tr>
+<td>25</td>
+<td><a href="./25-data-feedback.md">数据回流与持续迭代</a></td>
+</tr>
+<tr>
+<td>26</td>
+<td><a href="./26-end-to-end-project.md">端到端复现：数据到可推理模型</a></td>
+</tr>
+</tbody></table>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="reward-container">
+  <div>Buy Me a Coffee</div>
+  <button>
+    赞赏
+  </button>
+  <div class="post-reward">
+      <div>
+        <img src="/images/wechatpayme.png" alt="周淑科 微信">
+        <span>微信</span>
+      </div>
+      <div>
+        <img src="/images/alipayme.jpg" alt="周淑科 支付宝">
+        <span>支付宝</span>
+      </div>
+
+  </div>
+</div>
+
+          
+
+<div class="post-copyright">
+<ul>
+  <li class="post-copyright-author">
+      <strong>本文作者： </strong>周淑科
+  </li>
+  <li class="post-copyright-link">
+      <strong>本文链接：</strong>
+      <a href="https://zhoushuke.github.io/2026/12/13/README/" title="基于 PyTorch 实现模型训练完整系列">https://zhoushuke.github.io/2026/12/13/README/</a>
+  </li>
+  <li class="post-copyright-license">
+      <strong>版权声明： </strong>本站所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="noopener" target="_blank"><i class="fab fa-fw fa-creative-commons"></i>BY-NC-SA</a> 许可协议。转载请保留原文作者及链接！
+  </li>
+</ul>
+</div>
+
+          <div class="post-tags">
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/2026/10/12/AI-Infra-Cheatsheet/" rel="prev" title="速查表（Cheat Sheet）— AI Infra 关键数字与公式">
+                  <i class="fa fa-angle-left"></i> 速查表（Cheat Sheet）— AI Infra 关键数字与公式
+                </a>
+            </div>
+            <div class="post-nav-item">
+                <a href="/2026/12/13/00-environment-and-minimal-validation/" rel="next" title="PyTorch 模型训练系列 00 — 环境、实验基准与最小验证">
+                  PyTorch 模型训练系列 00 — 环境、实验基准与最小验证 <i class="fa fa-angle-right"></i>
+                </a>
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">周淑科</span>
+  </div>
+<div class="wordcount">
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-chart-line"></i>
+    </span>
+      <span>站点总字数：</span>
+    <span title="站点总字数">1.2m</span>
+  </span>
+  <span class="post-meta-item">
+    <span class="post-meta-item-icon">
+      <i class="fa fa-coffee"></i>
+    </span>
+      <span>站点阅读时长 &asymp;</span>
+    <span title="站点阅读时长">17:29</span>
+  </span>
+</div>
+<div class="busuanzi-count">
+    <span class="post-meta-item" id="busuanzi_container_site_uv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-user"></i>
+      </span>
+      <span class="site-uv" title="总访客量">
+        <span id="busuanzi_value_site_uv"></span>
+      </span>
+    </span>
+    <span class="post-meta-item" id="busuanzi_container_site_pv">
+      <span class="post-meta-item-icon">
+        <i class="fa fa-eye"></i>
+      </span>
+      <span class="site-pv" title="总访问量">
+        <span id="busuanzi_value_site_pv"></span>
+      </span>
+    </span>
+</div>
+  <div class="powered-by">Powered by <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a>
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="back-to-top" role="button" aria-label="返回顶部">
+    <i class="fa fa-arrow-up fa-lg"></i>
+    <span>0%</span>
+  </div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/motion.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/hexo-generator-searchdb/1.4.1/search.js" integrity="sha256-1kfA5uHPf65M5cphT2dvymhkuyHPQp5A53EGZOnOLmc=" crossorigin="anonymous"></script>
+<script src="/js/third-party/search/local-search.js"></script>
+
+
+
+
+
+
+
+  
+  <script async src="https://cn.vercount.one/js"></script>
+
+
+
+
+
+</body>
+</html>

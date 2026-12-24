@@ -28,7 +28,7 @@
 <meta property="og:description" content="本篇目标：把 loss、梯度、吞吐、MFU、存储和 NCCL 指标统一成可告警的训练信号。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:59:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T05:35:16.353Z">
+<meta property="article:modified_time" content="2026-12-24T06:12:38.259Z">
 <meta property="article:author" content="周淑科">
 <meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
@@ -154,7 +154,7 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">262</span>
+          <span class="site-state-item-count">263</span>
           <span class="site-state-item-name">日志</span>
         </a>
       </div>
@@ -276,12 +276,15 @@
 <p>可观测性不是把所有数据打印出来，而是建立状态、证据和熔断。每个告警应回答：哪一rank、哪一步、哪个窗口、与什么基线或阈值不一致、下游是否应停止。</p>
 <p>本篇可用CPU toy记录窗口状态；GPU、NCCL和存储采集需要对应设备。</p>
 <h2 id="最小机制：公式与状态流"><a href="#最小机制：公式与状态流" class="headerlink" title="最小机制：公式与状态流"></a>最小机制：公式与状态流</h2><p>吞吐：</p>
-<p>$$<br>\text{tokens&#x2F;s}<br>&#x3D;\frac{N_{\text{valid tokens}}}{T_{\text{window}}}<br>$$</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">tokens/s = (N_&#123;valid tokens&#125; / T_&#123;window&#125;)</span><br></pre></td></tr></table></figure>
+
 <p>MFU是有效计算吞吐与硬件理论峰值的比值：</p>
-<p>$$<br>\text{MFU}&#x3D;\frac{\text{achieved FLOP&#x2F;s}}{\text{peak FLOP&#x2F;s}}<br>$$</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">MFU = (achieved FLOP/s / peak FLOP/s)</span><br></pre></td></tr></table></figure>
+
 <p>它高度依赖模型公式、序列、attention实现、mixed precision和计算计数口径，不能跨实现直接比较。</p>
 <p>梯度诊断可看：</p>
-<p>$$<br>|g|_2&#x3D;\sqrt{\sum_i g_i^2}<br>$$</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">||g||_2 = sqrt(Σ_i g_i^2)</span><br></pre></td></tr></table></figure>
+
 <p>同时记录每层梯度范数、比例和异常参数。loss spike应结合数据hash、step、grad norm、precision和rank状态判断。</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br></pre></td><td class="code"><pre><span class="line">training state</span><br><span class="line">  healthy</span><br><span class="line">  degrade</span><br><span class="line">  warning</span><br><span class="line">  abort</span><br><span class="line"></span><br><span class="line">degrade:</span><br><span class="line">  p95 data wait &gt; threshold</span><br><span class="line">  GPU util low + NCCL wait</span><br><span class="line">  loss window outside baseline</span><br><span class="line"></span><br><span class="line">warning:</span><br><span class="line">  grad norm spike</span><br><span class="line">  throughput drop</span><br><span class="line">  storage latency p95</span><br><span class="line"></span><br><span class="line">abort:</span><br><span class="line">  repeated inf/nan</span><br><span class="line">  checkpoint hash mismatch</span><br><span class="line">  rank collective timeout</span><br></pre></td></tr></table></figure>
 
@@ -371,8 +374,8 @@
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/18-lora-qlora/" rel="prev" title="PyTorch 模型训练系列 18 — LoRA 与 QLoRA">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 18 — LoRA 与 QLoRA
+                <a href="/2026/12/13/24-export-inference/" rel="prev" title="PyTorch 模型训练系列 24 — 权重导出与推理验证">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 24 — 权重导出与推理验证
                 </a>
             </div>
             <div class="post-nav-item">
@@ -417,7 +420,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:27</span>
+    <span title="站点阅读时长">17:29</span>
   </span>
 </div>
 <div class="busuanzi-count">
