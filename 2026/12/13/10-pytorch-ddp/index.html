@@ -28,9 +28,9 @@
 <meta property="og:description" content="本篇目标：理解 rank、world size、进程组和 DDP gradient all-reduce，能在多进程中验证梯度一致性，并区分 CPU smoke 与真实 NCCL。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:55:00.000Z">
-<meta property="article:modified_time" content="2026-12-13T14:10:20.372Z">
+<meta property="article:modified_time" content="2026-12-24T05:35:16.345Z">
 <meta property="article:author" content="周淑科">
-<meta property="article:tag" content="AI-Infra,PyTorch,Distributed-Training">
+<meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
 
 
@@ -165,7 +165,7 @@
       </div>
       <div class="site-state-item site-state-tags">
           <a href="/tags/">
-        <span class="site-state-item-count">32</span>
+        <span class="site-state-item-count">17</span>
         <span class="site-state-item-name">标签</span></a>
       </div>
   </nav>
@@ -250,7 +250,7 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>2.8k</span>
+      <span>3.4k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
@@ -286,7 +286,7 @@
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">world_size = 进程总数</span><br><span class="line">rank       = 当前进程全局编号</span><br><span class="line">local_rank = 当前节点上的设备编号</span><br></pre></td></tr></table></figure>
 
 <p>DDP 的参数副本、梯度副本和 optimizer 副本在形状上相同；通信增加的是相同形状张量的 collective 操作，不改变每个模型参数自己的 <code>[shape]</code>。</p>
-<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> tempfile</span><br><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"><span class="keyword">import</span> torch.distributed <span class="keyword">as</span> dist</span><br><span class="line"><span class="keyword">import</span> torch.multiprocessing <span class="keyword">as</span> mp</span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">worker</span>(<span class="params">rank, world, init_method</span>):</span><br><span class="line">    dist.init_process_group(<span class="string">&quot;gloo&quot;</span>, init_method=init_method,</span><br><span class="line">                            rank=rank, world_size=world)</span><br><span class="line">    grad = torch.tensor([<span class="number">1.0</span> <span class="keyword">if</span> rank == <span class="number">0</span> <span class="keyword">else</span> <span class="number">3.0</span>])</span><br><span class="line">    dist.all_reduce(grad, op=dist.ReduceOp.SUM)</span><br><span class="line">    grad /= world</span><br><span class="line">    <span class="keyword">assert</span> <span class="built_in">abs</span>(grad.item() - <span class="number">2.0</span>) &lt; <span class="number">1e-6</span></span><br><span class="line"></span><br><span class="line">    summed = torch.tensor([<span class="number">1.0</span> <span class="keyword">if</span> rank == <span class="number">0</span> <span class="keyword">else</span> <span class="number">3.0</span>])</span><br><span class="line">    dist.all_reduce(summed, op=dist.ReduceOp.SUM)</span><br><span class="line">    <span class="keyword">assert</span> summed.item() == <span class="number">4.0</span></span><br><span class="line">    <span class="keyword">assert</span> <span class="built_in">abs</span>(summed.item() / grad.item() - world) &lt; <span class="number">1e-6</span></span><br><span class="line">    dist.barrier()</span><br><span class="line">    dist.destroy_process_group()</span><br><span class="line"></span><br><span class="line"><span class="keyword">if</span> __name__ == <span class="string">&quot;__main__&quot;</span>:</span><br><span class="line">    tmp = tempfile.mkdtemp(prefix=<span class="string">&quot;orca-c10-&quot;</span>)</span><br><span class="line">    store = tmp + <span class="string">&quot;/gloo-store&quot;</span></span><br><span class="line">    <span class="built_in">open</span>(store, <span class="string">&quot;wb&quot;</span>).close()</span><br><span class="line">    mp.spawn(worker, args=(<span class="number">2</span>, <span class="string">&quot;file://&quot;</span> + store), nprocs=<span class="number">2</span>, join=<span class="literal">True</span>)</span><br></pre></td></tr></table></figure>
+<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> faulthandler</span><br><span class="line"><span class="keyword">import</span> shutil</span><br><span class="line"><span class="keyword">import</span> tempfile</span><br><span class="line"></span><br><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"><span class="keyword">import</span> torch.distributed <span class="keyword">as</span> dist</span><br><span class="line"><span class="keyword">import</span> torch.multiprocessing <span class="keyword">as</span> mp</span><br><span class="line"></span><br><span class="line">faulthandler.dump_traceback_later(<span class="number">120</span>)</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">worker</span>(<span class="params">rank, world_size, init_method</span>):</span><br><span class="line">    dist.init_process_group(</span><br><span class="line">        backend=<span class="string">&quot;gloo&quot;</span>,</span><br><span class="line">        init_method=init_method,</span><br><span class="line">        rank=rank,</span><br><span class="line">        world_size=world_size,</span><br><span class="line">    )</span><br><span class="line">    <span class="keyword">try</span>:</span><br><span class="line">        local_grad = torch.tensor([<span class="number">1.0</span> <span class="keyword">if</span> rank == <span class="number">0</span> <span class="keyword">else</span> <span class="number">3.0</span>])</span><br><span class="line">        dist.all_reduce(local_grad, op=dist.ReduceOp.SUM)</span><br><span class="line">        local_grad /= world_size</span><br><span class="line">        <span class="keyword">assert</span> <span class="built_in">abs</span>(local_grad.item() - <span class="number">2.0</span>) &lt; <span class="number">1e-6</span></span><br><span class="line">        dist.barrier()</span><br><span class="line"></span><br><span class="line">        sum_grad = torch.tensor([<span class="number">1.0</span> <span class="keyword">if</span> rank == <span class="number">0</span> <span class="keyword">else</span> <span class="number">3.0</span>])</span><br><span class="line">        dist.all_reduce(sum_grad, op=dist.ReduceOp.SUM)</span><br><span class="line">        <span class="keyword">assert</span> <span class="built_in">abs</span>(sum_grad.item() - <span class="number">4.0</span>) &lt; <span class="number">1e-6</span></span><br><span class="line">        <span class="keyword">assert</span> <span class="built_in">abs</span>(sum_grad.item() / <span class="number">2.0</span> - world_size) &lt; <span class="number">1e-6</span></span><br><span class="line">        dist.barrier()</span><br><span class="line"></span><br><span class="line">        <span class="built_in">print</span>(</span><br><span class="line">            <span class="string">&quot;rank&quot;</span>,</span><br><span class="line">            rank,</span><br><span class="line">            <span class="string">&quot;average&quot;</span>,</span><br><span class="line">            local_grad.item(),</span><br><span class="line">            <span class="string">&quot;sum&quot;</span>,</span><br><span class="line">            sum_grad.item(),</span><br><span class="line">        )</span><br><span class="line">    <span class="keyword">finally</span>:</span><br><span class="line">        dist.destroy_process_group()</span><br><span class="line"></span><br><span class="line">    <span class="keyword">try</span>:</span><br><span class="line">        dist.barrier()</span><br><span class="line">    <span class="keyword">except</span> (RuntimeError, ValueError):</span><br><span class="line">        <span class="built_in">print</span>(<span class="string">&quot;rank&quot;</span>, rank, <span class="string">&quot;barrier after destroy: process group unavailable&quot;</span>)</span><br><span class="line">    <span class="keyword">else</span>:</span><br><span class="line">        <span class="keyword">raise</span> AssertionError(<span class="string">&quot;process group remained usable after destroy&quot;</span>)</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">if</span> __name__ == <span class="string">&quot;__main__&quot;</span>:</span><br><span class="line">    tmpdir = tempfile.mkdtemp(prefix=<span class="string">&quot;orca-c10-&quot;</span>)</span><br><span class="line">    store_path = tmpdir + <span class="string">&quot;/gloo-store&quot;</span></span><br><span class="line">    <span class="built_in">open</span>(store_path, <span class="string">&quot;wb&quot;</span>).close()</span><br><span class="line">    <span class="keyword">try</span>:</span><br><span class="line">        mp.spawn(</span><br><span class="line">            worker,</span><br><span class="line">            args=(<span class="number">2</span>, <span class="string">&quot;file://&quot;</span> + store_path),</span><br><span class="line">            nprocs=<span class="number">2</span>,</span><br><span class="line">            join=<span class="literal">True</span>,</span><br><span class="line">        )</span><br><span class="line">    <span class="keyword">finally</span>:</span><br><span class="line">        shutil.rmtree(tmpdir, ignore_errors=<span class="literal">True</span>)</span><br></pre></td></tr></table></figure>
 
 <p>真实 DDP 示例使用 <code>torch.multiprocessing.spawn</code> 启动两个进程，<code>backend=&quot;gloo&quot;</code> 和 <code>file://</code> 初始化文件替代固定网络端口。rank0&#x2F;rank1 分别持有 <code>1.0/3.0</code> 后，<code>all_reduce(SUM)</code> 再除以 world size；每个 rank 都得到 <code>2.0</code>。单独的只 SUM 结果为 <code>4.0</code>，恰好是平均值 <code>2.0</code> 的 <code>world_size=2</code> 倍。</p>
 <p><strong>预期输出</strong>：两个 rank 都打印 <code>average 2.0</code> 和 <code>sum 4.0</code>，并在 <code>destroy_process_group()</code> 后使 barrier 不再可用。本文当前已验证的是 CPU gloo world_size&#x3D;2 的集合通信语义；未验证真实 NCCL、GPU 显存、带宽、拓扑和多机 hang。</p>
@@ -347,20 +347,20 @@
 </div>
 
           <div class="post-tags">
-              <a href="/tags/AI-Infra-PyTorch-Distributed-Training/" rel="tag"># AI-Infra,PyTorch,Distributed-Training</a>
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
           </div>
 
         
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/16-chat-template-sft-data/" rel="prev" title="PyTorch 模型训练系列 16 — Chat 模板与指令数据">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 16 — Chat 模板与指令数据
+                <a href="/2026/12/13/12-tensor-pipeline-parallel/" rel="prev" title="PyTorch 模型训练系列 12 — Tensor Parallel 与 Pipeline Parallel">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 12 — Tensor Parallel 与 Pipeline Parallel
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/13/01-token-to-logits/" rel="next" title="PyTorch 模型训练系列 01 — 从文本到 next-token logits">
-                  PyTorch 模型训练系列 01 — 从文本到 next-token logits <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/03-loss-autograd-gradient/" rel="next" title="PyTorch 模型训练系列 03 — Cross-entropy、因果 shift、Autograd 与梯度累积">
+                  PyTorch 模型训练系列 03 — Cross-entropy、因果 shift、Autograd 与梯度累积 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -393,14 +393,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>站点总字数：</span>
-    <span title="站点总字数">1.1m</span>
+    <span title="站点总字数">1.2m</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:20</span>
+    <span title="站点阅读时长">17:27</span>
   </span>
 </div>
 <div class="busuanzi-count">

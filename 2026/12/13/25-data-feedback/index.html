@@ -28,9 +28,9 @@
 <meta property="og:description" content="本篇目标：把线上错误、评测失败和人工反馈变成下一轮可审计的数据与实验。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:59:00.000Z">
-<meta property="article:modified_time" content="2026-12-13T14:10:20.457Z">
+<meta property="article:modified_time" content="2026-12-24T05:35:16.354Z">
 <meta property="article:author" content="周淑科">
-<meta property="article:tag" content="AI-Infra,PyTorch,Data-Feedback">
+<meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
 
 
@@ -165,7 +165,7 @@
       </div>
       <div class="site-state-item site-state-tags">
           <a href="/tags/">
-        <span class="site-state-item-count">32</span>
+        <span class="site-state-item-count">17</span>
         <span class="site-state-item-name">标签</span></a>
       </div>
   </nav>
@@ -250,7 +250,7 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>3.1k</span>
+      <span>3.4k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
@@ -305,7 +305,7 @@
 <li>回退条件</li>
 </ul>
 <h3 id="失败注入"><a href="#失败注入" class="headerlink" title="失败注入"></a>失败注入</h3><p>故意注入一个相同holdout文档进入feedback candidate：</p>
-<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">train_keys = &#123;<span class="string">&quot;base data&quot;</span>&#125;</span><br><span class="line">holdout_keys = &#123;<span class="string">&quot;hard case&quot;</span>&#125;</span><br><span class="line">feedback_keys = &#123;<span class="string">&quot;hard case&quot;</span>,<span class="string">&quot;new case&quot;</span>&#125;</span><br><span class="line">leak = holdout_keys &amp; feedback_keys</span><br><span class="line"><span class="keyword">assert</span> leak</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;reject feedback batch due to leak&quot;</span>)</span><br></pre></td></tr></table></figure>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line">holdout_keys = &#123;<span class="string">&quot;hard case&quot;</span>&#125;</span><br><span class="line">feedback_keys = &#123;<span class="string">&quot;hard case&quot;</span>, <span class="string">&quot;new case&quot;</span>&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">audit_transition</span>(<span class="params">holdout, candidate</span>):</span><br><span class="line">    leak = holdout &amp; candidate</span><br><span class="line">    <span class="keyword">if</span> leak:</span><br><span class="line">        <span class="keyword">raise</span> ValueError(<span class="string">&quot;illegal feedback migration: holdout intersection&quot;</span>)</span><br><span class="line">    <span class="keyword">return</span> <span class="built_in">sorted</span>(candidate)</span><br><span class="line"></span><br><span class="line"><span class="keyword">try</span>:</span><br><span class="line">    audit_transition(holdout_keys, feedback_keys)</span><br><span class="line"><span class="keyword">except</span> ValueError <span class="keyword">as</span> exc:</span><br><span class="line">    <span class="built_in">print</span>(<span class="string">&quot;illegal migration rejected:&quot;</span>, exc)</span><br><span class="line"><span class="keyword">else</span>:</span><br><span class="line">    <span class="keyword">raise</span> AssertionError(<span class="string">&quot;holdout leakage was accepted&quot;</span>)</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> audit_transition(holdout_keys, &#123;<span class="string">&quot;new case&quot;</span>&#125;) == [<span class="string">&quot;new case&quot;</span>]</span><br></pre></td></tr></table></figure>
 
 <p>审计迁移必须抛错而不是只返回警告：候选集与固定 holdout 任一交集时，<code>audit_transition()</code> 应抛出 <code>ValueError(&quot;illegal feedback migration: holdout intersection&quot;)</code>。无交集的新候选才允许进入下一轮。</p>
 <p>另一个注入是把大比例synthetic样本标记为human。manifest应保留<code>source_type</code>、标注者和生成方法，不能靠模型loss推断来源。</p>
@@ -362,15 +362,15 @@
 </div>
 
           <div class="post-tags">
-              <a href="/tags/AI-Infra-PyTorch-Data-Feedback/" rel="tag"># AI-Infra,PyTorch,Data-Feedback</a>
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
           </div>
 
         
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/18-lora-qlora/" rel="prev" title="PyTorch 模型训练系列 18 — LoRA 与 QLoRA">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 18 — LoRA 与 QLoRA
+                <a href="/2026/12/13/23-observability/" rel="prev" title="PyTorch 模型训练系列 23 — 训练可观测性">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 23 — 训练可观测性
                 </a>
             </div>
             <div class="post-nav-item">
@@ -408,14 +408,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>站点总字数：</span>
-    <span title="站点总字数">1.1m</span>
+    <span title="站点总字数">1.2m</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:20</span>
+    <span title="站点阅读时长">17:27</span>
   </span>
 </div>
 <div class="busuanzi-count">

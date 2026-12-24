@@ -28,9 +28,9 @@
 <meta property="og:description" content="系列前置篇：在训练模型之前先固定环境、建立最小实验、验证 PyTorch 和 GPU，并约定后续所有文章使用的目录、配置和验收方式。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T12:54:00.000Z">
-<meta property="article:modified_time" content="2026-12-13T14:10:20.301Z">
+<meta property="article:modified_time" content="2026-12-24T05:35:16.336Z">
 <meta property="article:author" content="周淑科">
-<meta property="article:tag" content="AI-Infra,PyTorch,LLM-Training">
+<meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
 
 
@@ -165,7 +165,7 @@
       </div>
       <div class="site-state-item site-state-tags">
           <a href="/tags/">
-        <span class="site-state-item-count">32</span>
+        <span class="site-state-item-count">17</span>
         <span class="site-state-item-name">标签</span></a>
       </div>
   </nav>
@@ -250,14 +250,14 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>3k</span>
+      <span>4k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
         <i class="far fa-clock"></i>
       </span>
       <span class="post-meta-item-text">阅读时长 &asymp;</span>
-      <span>3 分钟</span>
+      <span>4 分钟</span>
     </span>
 </div>
 
@@ -288,7 +288,7 @@
 
 <p>第一次不要追求最新版；应锁定一个已验证版本，<br>避免后续代码和 checkpoint 格式被意外升级。</p>
 <h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><h3 id="3-第一个-Autograd-实验"><a href="#3-第一个-Autograd-实验" class="headerlink" title="3. 第一个 Autograd 实验"></a>3. 第一个 Autograd 实验</h3><p>先用线性回归验证：</p>
-<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"></span><br><span class="line">torch.manual_seed(<span class="number">42</span>)</span><br><span class="line">x = torch.linspace(-<span class="number">1</span>, <span class="number">1</span>, <span class="number">128</span>).unsqueeze(<span class="number">1</span>)</span><br><span class="line">y = <span class="number">3</span> * x + <span class="number">2</span></span><br><span class="line"></span><br><span class="line">weight = torch.nn.Parameter(torch.randn(<span class="number">1</span>))</span><br><span class="line">bias = torch.nn.Parameter(torch.randn(<span class="number">1</span>))</span><br><span class="line">optimizer = torch.optim.Adam([weight, bias], lr=<span class="number">0.05</span>)</span><br><span class="line"></span><br><span class="line"><span class="keyword">for</span> step <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">500</span>):</span><br><span class="line">    pred = weight * x + bias</span><br><span class="line">    loss = ((pred - y) ** <span class="number">2</span>).mean()</span><br><span class="line"></span><br><span class="line">    optimizer.zero_grad(set_to_none=<span class="literal">True</span>)</span><br><span class="line">    loss.backward()</span><br><span class="line">    optimizer.step()</span><br><span class="line"></span><br><span class="line">    <span class="keyword">if</span> step % <span class="number">50</span> == <span class="number">0</span>:</span><br><span class="line">        <span class="built_in">print</span>(step, loss.item())</span><br></pre></td></tr></table></figure>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"></span><br><span class="line">torch.manual_seed(<span class="number">42</span>)</span><br><span class="line">x = torch.linspace(-<span class="number">1</span>, <span class="number">1</span>, <span class="number">128</span>).unsqueeze(<span class="number">1</span>)</span><br><span class="line">y = <span class="number">3</span> * x + <span class="number">2</span></span><br><span class="line"></span><br><span class="line">weight = torch.nn.Parameter(torch.randn(<span class="number">1</span>))</span><br><span class="line">bias = torch.nn.Parameter(torch.randn(<span class="number">1</span>))</span><br><span class="line">optimizer = torch.optim.Adam([weight, bias], lr=<span class="number">0.05</span>)</span><br><span class="line">initial_loss = <span class="literal">None</span></span><br><span class="line"></span><br><span class="line"><span class="keyword">for</span> step <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">500</span>):</span><br><span class="line">    pred = weight * x + bias</span><br><span class="line">    loss = ((pred - y) ** <span class="number">2</span>).mean()</span><br><span class="line">    <span class="keyword">if</span> step == <span class="number">0</span>:</span><br><span class="line">        initial_loss = loss.item()</span><br><span class="line"></span><br><span class="line">    optimizer.zero_grad(set_to_none=<span class="literal">True</span>)</span><br><span class="line">    loss.backward()</span><br><span class="line">    optimizer.step()</span><br><span class="line"></span><br><span class="line">    <span class="keyword">if</span> step % <span class="number">50</span> == <span class="number">0</span>:</span><br><span class="line">        <span class="built_in">print</span>(step, loss.item())</span><br><span class="line"></span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;loss initial/final&quot;</span>, initial_loss, loss.item())</span><br><span class="line"><span class="keyword">assert</span> loss.item() &lt; initial_loss</span><br></pre></td></tr></table></figure>
 
 <p>这一实验验证了完整闭环：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">输入 Tensor</span><br><span class="line">  -&gt; 前向计算</span><br><span class="line">  -&gt; loss</span><br><span class="line">  -&gt; backward</span><br><span class="line">  -&gt; 参数更新</span><br><span class="line">  -&gt; loss下降</span><br></pre></td></tr></table></figure>
@@ -307,11 +307,8 @@
 <h3 id="6-最小配置示例"><a href="#6-最小配置示例" class="headerlink" title="6. 最小配置示例"></a>6. 最小配置示例</h3><figure class="highlight yaml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">seed:</span> <span class="number">42</span></span><br><span class="line"><span class="attr">device:</span> <span class="string">auto</span></span><br><span class="line"></span><br><span class="line"><span class="attr">model:</span></span><br><span class="line">  <span class="attr">vocab_size:</span> <span class="number">1024</span></span><br><span class="line">  <span class="attr">hidden_size:</span> <span class="number">128</span></span><br><span class="line">  <span class="attr">num_layers:</span> <span class="number">2</span></span><br><span class="line">  <span class="attr">num_heads:</span> <span class="number">4</span></span><br><span class="line">  <span class="attr">max_seq_len:</span> <span class="number">128</span></span><br><span class="line"></span><br><span class="line"><span class="attr">training:</span></span><br><span class="line">  <span class="attr">batch_size:</span> <span class="number">8</span></span><br><span class="line">  <span class="attr">learning_rate:</span> <span class="number">3e-4</span></span><br><span class="line">  <span class="attr">gradient_accumulation_steps:</span> <span class="number">1</span></span><br><span class="line">  <span class="attr">max_steps:</span> <span class="number">1000</span></span><br></pre></td></tr></table></figure>
 
 <p>配置应可以从同一份文件生成日志和实验目录，<br>而不是靠环境变量和手工命令拼接所有参数。</p>
-<h3 id="7-最小-checkpoint"><a href="#7-最小-checkpoint" class="headerlink" title="7. 最小 checkpoint"></a>7. 最小 checkpoint</h3><p>第一阶段只保存：</p>
-<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">torch.save(&#123;</span><br><span class="line">    <span class="string">&quot;step&quot;</span>: step,</span><br><span class="line">    <span class="string">&quot;model&quot;</span>: model.state_dict(),</span><br><span class="line">    <span class="string">&quot;optimizer&quot;</span>: optimizer.state_dict(),</span><br><span class="line">    <span class="string">&quot;config&quot;</span>: config,</span><br><span class="line">    <span class="string">&quot;random_state&quot;</span>: torch.random.get_rng_state(),</span><br><span class="line">&#125;, <span class="string">&quot;checkpoints/latest.pt&quot;</span>)</span><br></pre></td></tr></table></figure>
-
-<p>恢复时至少读取：</p>
-<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">checkpoint = torch.load(<span class="string">&quot;checkpoints/latest.pt&quot;</span>)</span><br><span class="line"></span><br><span class="line">model.load_state_dict(checkpoint[<span class="string">&quot;model&quot;</span>])</span><br><span class="line">optimizer.load_state_dict(checkpoint[<span class="string">&quot;optimizer&quot;</span>])</span><br><span class="line">torch.random.set_rng_state(checkpoint[<span class="string">&quot;random_state&quot;</span>])</span><br><span class="line">start_step = checkpoint[<span class="string">&quot;step&quot;</span>] + <span class="number">1</span></span><br></pre></td></tr></table></figure>
+<h3 id="7-最小-checkpoint"><a href="#7-最小-checkpoint" class="headerlink" title="7. 最小 checkpoint"></a>7. 最小 checkpoint</h3><p>第一阶段只保存参数、优化器状态、step、配置和随机状态。保存前需先把训练循环里的权重与偏置<br>组装成可 <code>state_dict()</code> 的模型，并给出配置：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> copy</span><br><span class="line"><span class="keyword">import</span> os</span><br><span class="line"><span class="keyword">import</span> tempfile</span><br><span class="line"></span><br><span class="line"><span class="comment"># 用与训练循环相同的权重和偏置模拟 state_dict</span></span><br><span class="line">model = torch.nn.Module()</span><br><span class="line">model.register_parameter(<span class="string">&quot;weight&quot;</span>, weight)</span><br><span class="line">model.register_parameter(<span class="string">&quot;bias&quot;</span>, bias)</span><br><span class="line">config = &#123;<span class="string">&quot;seed&quot;</span>: <span class="number">42</span>, <span class="string">&quot;device&quot;</span>: <span class="string">&quot;cpu&quot;</span>&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">with</span> tempfile.TemporaryDirectory() <span class="keyword">as</span> tmpdir:</span><br><span class="line">    checkpoint_path = os.path.join(tmpdir, <span class="string">&quot;latest.pt&quot;</span>)</span><br><span class="line">    torch.save(&#123;</span><br><span class="line">        <span class="string">&quot;step&quot;</span>: <span class="number">499</span>,</span><br><span class="line">        <span class="string">&quot;model&quot;</span>: model.state_dict(),</span><br><span class="line">        <span class="string">&quot;optimizer&quot;</span>: optimizer.state_dict(),</span><br><span class="line">        <span class="string">&quot;config&quot;</span>: config,</span><br><span class="line">        <span class="string">&quot;random_state&quot;</span>: torch.random.get_rng_state(),</span><br><span class="line">    &#125;, checkpoint_path)</span><br><span class="line"></span><br><span class="line">    checkpoint = torch.load(checkpoint_path, weights_only=<span class="literal">True</span>)</span><br><span class="line">    restored_model = torch.nn.Module()</span><br><span class="line">    restored_model.register_parameter(<span class="string">&quot;weight&quot;</span>, torch.nn.Parameter(checkpoint[<span class="string">&quot;model&quot;</span>][<span class="string">&quot;weight&quot;</span>].clone()))</span><br><span class="line">    restored_model.register_parameter(<span class="string">&quot;bias&quot;</span>, torch.nn.Parameter(checkpoint[<span class="string">&quot;model&quot;</span>][<span class="string">&quot;bias&quot;</span>].clone()))</span><br><span class="line">    restored_optimizer = torch.optim.Adam(restored_model.parameters(), lr=<span class="number">0.05</span>)</span><br><span class="line">    restored_optimizer.load_state_dict(checkpoint[<span class="string">&quot;optimizer&quot;</span>])</span><br><span class="line">    torch.random.set_rng_state(checkpoint[<span class="string">&quot;random_state&quot;</span>])</span><br><span class="line">    start_step = checkpoint[<span class="string">&quot;step&quot;</span>] + <span class="number">1</span></span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> start_step == <span class="number">500</span></span><br><span class="line"><span class="keyword">assert</span> copy.deepcopy(restored_model.state_dict()) <span class="keyword">is</span> <span class="keyword">not</span> <span class="literal">None</span></span><br></pre></td></tr></table></figure>
 
 <p>第一个版本不要求分布式，<br>但必须区分模型权重、优化器状态、step 和配置。</p>
 <h2 id="验收与下一篇"><a href="#验收与下一篇" class="headerlink" title="验收与下一篇"></a>验收与下一篇</h2><h3 id="8-最小验收标准"><a href="#8-最小验收标准" class="headerlink" title="8. 最小验收标准"></a>8. 最小验收标准</h3><p>本篇完成后应满足：</p>
@@ -388,7 +385,7 @@
 </div>
 
           <div class="post-tags">
-              <a href="/tags/AI-Infra-PyTorch-LLM-Training/" rel="tag"># AI-Infra,PyTorch,LLM-Training</a>
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
           </div>
 
         
@@ -400,8 +397,8 @@
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/13/21-ppo-grpo/" rel="next" title="PyTorch 模型训练系列 21 — PPO/GRPO 与强化后训练">
-                  PyTorch 模型训练系列 21 — PPO/GRPO 与强化后训练 <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/26-end-to-end-project/" rel="next" title="PyTorch 模型训练系列 26 — 端到端复现：数据到可推理模型">
+                  PyTorch 模型训练系列 26 — 端到端复现：数据到可推理模型 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -434,14 +431,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>站点总字数：</span>
-    <span title="站点总字数">1.1m</span>
+    <span title="站点总字数">1.2m</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:20</span>
+    <span title="站点阅读时长">17:27</span>
   </span>
 </div>
 <div class="busuanzi-count">

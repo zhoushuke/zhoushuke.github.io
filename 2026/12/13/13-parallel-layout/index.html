@@ -28,9 +28,9 @@
 <meta property="og:description" content="本篇目标：根据 batch、模型、序列、互连和容错建立并行策略选型流程。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:57:00.000Z">
-<meta property="article:modified_time" content="2026-12-13T14:10:20.391Z">
+<meta property="article:modified_time" content="2026-12-24T05:35:16.347Z">
 <meta property="article:author" content="周淑科">
-<meta property="article:tag" content="AI-Infra,PyTorch,LLM-Training">
+<meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
 
 
@@ -165,7 +165,7 @@
       </div>
       <div class="site-state-item site-state-tags">
           <a href="/tags/">
-        <span class="site-state-item-count">32</span>
+        <span class="site-state-item-count">17</span>
         <span class="site-state-item-name">标签</span></a>
       </div>
   </nav>
@@ -250,7 +250,7 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>3k</span>
+      <span>3.2k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
@@ -291,7 +291,7 @@
 <p>batch和吞吐可写成：</p>
 <p>$$<br>B_{\text{global}}&#x3D;B_{\text{micro}}\times A\times D<br>$$</p>
 <p>$D$ 是 DP或等价的数据副本数。若只改变 TP或PP，通常不改变有效全局 batch，但会改变通信、stage内存和microbatch流水线。</p>
-<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> itertools</span><br><span class="line"></span><br><span class="line">node_count = <span class="number">2</span></span><br><span class="line">gpus_per_node = <span class="number">4</span></span><br><span class="line">tp_size = <span class="number">2</span></span><br><span class="line">pp_size = <span class="number">2</span></span><br><span class="line">dp_size = <span class="number">2</span></span><br><span class="line">cp_size = <span class="number">1</span></span><br><span class="line"></span><br><span class="line">layout = &#123;&#125;</span><br><span class="line"><span class="keyword">for</span> rank <span class="keyword">in</span> <span class="built_in">range</span>(node_count*gpus_per_node):</span><br><span class="line">    node = rank // gpus_per_node</span><br><span class="line">    local = rank % gpus_per_node</span><br><span class="line">    dp = rank % dp_size</span><br><span class="line">    remainder = rank // dp_size</span><br><span class="line">    pp = remainder % pp_size</span><br><span class="line">    tp = remainder // pp_size</span><br><span class="line">    layout[rank] = &#123;<span class="string">&quot;node&quot;</span>: node, <span class="string">&quot;local&quot;</span>: local,</span><br><span class="line">                    <span class="string">&quot;dp&quot;</span>: dp, <span class="string">&quot;pp&quot;</span>: pp, <span class="string">&quot;tp&quot;</span>: tp&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(layout) == <span class="number">8</span></span><br><span class="line"><span class="keyword">assert</span> layout[<span class="number">7</span>][<span class="string">&quot;tp&quot;</span>] == <span class="number">1</span></span><br><span class="line"></span><br><span class="line">coords = [(v[<span class="string">&quot;tp&quot;</span>], v[<span class="string">&quot;pp&quot;</span>], v[<span class="string">&quot;dp&quot;</span>], <span class="number">0</span>) <span class="keyword">for</span> v <span class="keyword">in</span> layout.values()]</span><br><span class="line">expected = <span class="built_in">list</span>(itertools.product(<span class="built_in">range</span>(tp_size), <span class="built_in">range</span>(pp_size), <span class="built_in">range</span>(dp_size), <span class="built_in">range</span>(cp_size)))</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(coords) == <span class="built_in">len</span>(<span class="built_in">set</span>(coords))</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">set</span>(coords) == <span class="built_in">set</span>(expected)</span><br><span class="line"><span class="built_in">print</span>(layout)</span><br></pre></td></tr></table></figure>
+<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> itertools</span><br><span class="line"></span><br><span class="line">node_count = <span class="number">2</span></span><br><span class="line">gpus_per_node = <span class="number">4</span></span><br><span class="line">tp_size = <span class="number">2</span></span><br><span class="line">pp_size = <span class="number">2</span></span><br><span class="line">dp_size = <span class="number">2</span></span><br><span class="line">cp_size = <span class="number">1</span></span><br><span class="line"></span><br><span class="line">layout = &#123;&#125;</span><br><span class="line"><span class="keyword">for</span> rank <span class="keyword">in</span> <span class="built_in">range</span>(node_count*gpus_per_node):</span><br><span class="line">    node = rank // gpus_per_node</span><br><span class="line">    local = rank % gpus_per_node</span><br><span class="line">    dp = rank % dp_size</span><br><span class="line">    remainder = rank // dp_size</span><br><span class="line">    pp = remainder % pp_size</span><br><span class="line">    tp = remainder // pp_size</span><br><span class="line">    layout[rank] = &#123;<span class="string">&quot;node&quot;</span>: node, <span class="string">&quot;local&quot;</span>: local,</span><br><span class="line">                    <span class="string">&quot;dp&quot;</span>: dp, <span class="string">&quot;pp&quot;</span>: pp, <span class="string">&quot;tp&quot;</span>: tp, <span class="string">&quot;cp&quot;</span>: <span class="number">0</span>&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(layout) == <span class="number">8</span></span><br><span class="line"><span class="keyword">assert</span> layout[<span class="number">7</span>][<span class="string">&quot;tp&quot;</span>] == <span class="number">1</span></span><br><span class="line"></span><br><span class="line">coords = [</span><br><span class="line">    (v[<span class="string">&quot;tp&quot;</span>], v[<span class="string">&quot;pp&quot;</span>], v[<span class="string">&quot;dp&quot;</span>], v[<span class="string">&quot;cp&quot;</span>])</span><br><span class="line">    <span class="keyword">for</span> v <span class="keyword">in</span> layout.values()</span><br><span class="line">]</span><br><span class="line">expected = <span class="built_in">list</span>(itertools.product(<span class="built_in">range</span>(tp_size), <span class="built_in">range</span>(pp_size), <span class="built_in">range</span>(dp_size), <span class="built_in">range</span>(cp_size)))</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(coords) == <span class="built_in">len</span>(<span class="built_in">set</span>(coords))</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">set</span>(coords) == <span class="built_in">set</span>(expected)</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">len</span>(coords) == node_count * gpus_per_node</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;unique coordinates&quot;</span>, <span class="built_in">len</span>(coords), <span class="string">&quot;of&quot;</span>, <span class="built_in">len</span>(expected))</span><br><span class="line"><span class="built_in">print</span>(layout)</span><br></pre></td></tr></table></figure>
 
 <p>真实参数通常不会按rank顺序取坐标，需要保持TP组内连续、PPstage边界明确。一个rank不能同时推断“第几张模型副本”而不知道其TP&#x2F;PP邻居。</p>
 <h3 id="架构图"><a href="#架构图" class="headerlink" title="架构图"></a>架构图</h3><figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line">8 GPUs</span><br><span class="line">Node0                           Node1</span><br><span class="line">[TP0 PP0 DP0][TP1 PP0 DP0]     [TP0 PP0 DP1][TP1 PP0 DP1]</span><br><span class="line">[TP0 PP1 DP0][TP1 PP1 DP0]     [TP0 PP1 DP1][TP1 PP1 DP1]</span><br><span class="line"></span><br><span class="line">TP: 同一矩阵切分</span><br><span class="line">PP: 不同 stage</span><br><span class="line">DP: 不同数据副本</span><br><span class="line">CP: 长序列段（按上下文切分）</span><br></pre></td></tr></table></figure>
@@ -300,7 +300,7 @@
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">TP=1, PP=1, DP=N</span><br><span class="line">TP=2, PP=1, DP=N/2</span><br><span class="line">TP=2, PP=2, DP=N/4</span><br></pre></td></tr></table></figure>
 
 <p>记录每个rank峰值显存、通信量、step时间、空闲bubble和吞吐。</p>
-<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">def</span> <span class="title function_">effective_throughput</span>(<span class="params">tokens, seconds</span>):</span><br><span class="line">    <span class="keyword">return</span> tokens / seconds</span><br><span class="line"></span><br><span class="line">layout_a = effective_throughput(<span class="number">4096</span>*<span class="number">8</span>, <span class="number">2.0</span>)</span><br><span class="line">layout_b = effective_throughput(<span class="number">4096</span>*<span class="number">8</span>, <span class="number">1.7</span>)</span><br><span class="line"><span class="keyword">assert</span> layout_b &gt; layout_a</span><br><span class="line"><span class="built_in">print</span>(layout_a, layout_b)</span><br></pre></td></tr></table></figure>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">layout_a = <span class="number">4096</span>*<span class="number">8</span> / <span class="number">2.0</span></span><br><span class="line">layout_b = <span class="number">4096</span>*<span class="number">8</span> / <span class="number">1.7</span></span><br><span class="line"><span class="keyword">assert</span> layout_b &gt; layout_a</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">abs</span>(layout_b / layout_a - <span class="number">2.0</span>/<span class="number">1.7</span>) &lt; <span class="number">1e-6</span></span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;throughput layout-a/b&quot;</span>, layout_a, layout_b)</span><br></pre></td></tr></table></figure>
 
 
 <h3 id="失败注入"><a href="#失败注入" class="headerlink" title="失败注入"></a>失败注入</h3><p>故意注入rank映射错误：把一个DP组中的rank放到另一个TP组，运行后应出现形状或梯度不一致，而不是静默继续。</p>
@@ -360,7 +360,7 @@
 </div>
 
           <div class="post-tags">
-              <a href="/tags/AI-Infra-PyTorch-LLM-Training/" rel="tag"># AI-Infra,PyTorch,LLM-Training</a>
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
           </div>
 
         
@@ -406,14 +406,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>站点总字数：</span>
-    <span title="站点总字数">1.1m</span>
+    <span title="站点总字数">1.2m</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:20</span>
+    <span title="站点阅读时长">17:27</span>
   </span>
 </div>
 <div class="busuanzi-count">

@@ -28,9 +28,9 @@
 <meta property="og:description" content="本篇目标：把训练 checkpoint 转成可部署格式，并用相同模板验证 logits、生成和 KV Cache。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:59:00.000Z">
-<meta property="article:modified_time" content="2026-12-13T14:10:20.451Z">
+<meta property="article:modified_time" content="2026-12-24T05:35:16.353Z">
 <meta property="article:author" content="周淑科">
-<meta property="article:tag" content="AI-Infra,PyTorch,Export,Inference">
+<meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
 
 
@@ -165,7 +165,7 @@
       </div>
       <div class="site-state-item site-state-tags">
           <a href="/tags/">
-        <span class="site-state-item-count">32</span>
+        <span class="site-state-item-count">17</span>
         <span class="site-state-item-name">标签</span></a>
       </div>
   </nav>
@@ -250,14 +250,14 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>3.2k</span>
+      <span>4.3k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
         <i class="far fa-clock"></i>
       </span>
       <span class="post-meta-item-text">阅读时长 &asymp;</span>
-      <span>3 分钟</span>
+      <span>4 分钟</span>
     </span>
 </div>
 
@@ -284,9 +284,11 @@
 <p>权重重命名后可比较张量集合：</p>
 <p>$$<br>\text{coverage}<br>&#x3D;\frac{|K_{\text{expected}}\cap K_{\text{exported}}|}<br>{|K_{\text{expected}}|}<br>$$</p>
 <p>期望1.0表示每个期望权重都存在，但不保证dtype、shape或数值一致。</p>
-<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"></span><br><span class="line">model = torch.nn.Linear(<span class="number">4</span>, <span class="number">3</span>)</span><br><span class="line">state = model.state_dict()</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">tuple</span>(state[<span class="string">&quot;weight&quot;</span>].shape) == (<span class="number">3</span>,<span class="number">4</span>)</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">tuple</span>(state[<span class="string">&quot;bias&quot;</span>].shape) == (<span class="number">3</span>,)</span><br><span class="line"></span><br><span class="line">torch.save(state, <span class="string">&quot;toy-model.pt&quot;</span>)</span><br><span class="line">reloaded = torch.load(<span class="string">&quot;toy-model.pt&quot;</span>, weights_only=<span class="literal">True</span>)</span><br><span class="line">copy = torch.nn.Linear(<span class="number">4</span>, <span class="number">3</span>)</span><br><span class="line">copy.load_state_dict(reloaded)</span><br><span class="line"></span><br><span class="line">x = torch.randn(<span class="number">2</span>,<span class="number">4</span>)</span><br><span class="line">diff = (model(x)-copy(x)).<span class="built_in">abs</span>().<span class="built_in">max</span>()</span><br><span class="line"><span class="keyword">assert</span> diff.item() == <span class="number">0</span></span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;max diff&quot;</span>, diff.item())</span><br></pre></td></tr></table></figure>
+<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> os</span><br><span class="line"><span class="keyword">import</span> tempfile</span><br><span class="line"></span><br><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"></span><br><span class="line">model = torch.nn.Linear(<span class="number">4</span>, <span class="number">3</span>)</span><br><span class="line">state = model.state_dict()</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">tuple</span>(state[<span class="string">&quot;weight&quot;</span>].shape) == (<span class="number">3</span>,<span class="number">4</span>)</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">tuple</span>(state[<span class="string">&quot;bias&quot;</span>].shape) == (<span class="number">3</span>,)</span><br><span class="line"></span><br><span class="line"><span class="keyword">with</span> tempfile.TemporaryDirectory() <span class="keyword">as</span> tmp:</span><br><span class="line">    path = os.path.join(tmp, <span class="string">&quot;toy-model.pt&quot;</span>)</span><br><span class="line">    torch.save(state, path)</span><br><span class="line">    reloaded = torch.load(path, weights_only=<span class="literal">True</span>)</span><br><span class="line">    copy = torch.nn.Linear(<span class="number">4</span>, <span class="number">3</span>)</span><br><span class="line">    copy.load_state_dict(reloaded)</span><br><span class="line"></span><br><span class="line">x = torch.randn(<span class="number">2</span>,<span class="number">4</span>)</span><br><span class="line">diff = (model(x)-copy(x)).<span class="built_in">abs</span>().<span class="built_in">max</span>()</span><br><span class="line"><span class="keyword">assert</span> diff.item() == <span class="number">0</span></span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;max state_dict diff&quot;</span>, diff.item())</span><br></pre></td></tr></table></figure>
 
 <p><strong>可观测结果</strong>：<code>torch.save</code> 后使用 <code>weights_only=True</code> 重载并加载到新 Linear 时，导出前后完整状态逐值相等，最大差值为 <code>0.0</code>。导出清单缺少 <code>export_schema</code> 等必需字段时必须抛出 <code>ValueError</code>，不能只打印缺失字段或继续导出。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line">required = &#123;<span class="string">&quot;checkpoint_sha256&quot;</span>, <span class="string">&quot;model_config&quot;</span>, <span class="string">&quot;tokenizer_sha256&quot;</span>, <span class="string">&quot;template_sha256&quot;</span>, <span class="string">&quot;dtype&quot;</span>, <span class="string">&quot;format&quot;</span>, <span class="string">&quot;export_schema&quot;</span>&#125;</span><br><span class="line">complete = &#123;<span class="string">&quot;checkpoint_sha256&quot;</span>: <span class="string">&quot;a&quot;</span>, <span class="string">&quot;model_config&quot;</span>: <span class="string">&quot;config.json&quot;</span>, <span class="string">&quot;tokenizer_sha256&quot;</span>: <span class="string">&quot;b&quot;</span>,</span><br><span class="line">            <span class="string">&quot;template_sha256&quot;</span>: <span class="string">&quot;c&quot;</span>, <span class="string">&quot;dtype&quot;</span>: <span class="string">&quot;bfloat16&quot;</span>, <span class="string">&quot;format&quot;</span>: <span class="string">&quot;safetensors&quot;</span>, <span class="string">&quot;export_schema&quot;</span>: <span class="string">&quot;1&quot;</span>&#125;</span><br><span class="line">missing = <span class="built_in">dict</span>(complete)</span><br><span class="line">missing.pop(<span class="string">&quot;export_schema&quot;</span>)</span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">validate_manifest</span>(<span class="params">manifest</span>):</span><br><span class="line">    missing_fields = required-<span class="built_in">set</span>(manifest)</span><br><span class="line">    <span class="keyword">if</span> missing_fields:</span><br><span class="line">        <span class="keyword">raise</span> ValueError(<span class="string">&quot;missing export fields: &quot;</span> + <span class="string">&quot;,&quot;</span>.join(<span class="built_in">sorted</span>(missing_fields)))</span><br><span class="line"></span><br><span class="line">validate_manifest(complete)</span><br><span class="line"><span class="keyword">try</span>:</span><br><span class="line">    validate_manifest(missing)</span><br><span class="line"><span class="keyword">except</span> ValueError <span class="keyword">as</span> exc:</span><br><span class="line">    <span class="built_in">print</span>(<span class="string">&quot;missing manifest rejected:&quot;</span>, exc)</span><br><span class="line"><span class="keyword">else</span>:</span><br><span class="line">    <span class="keyword">raise</span> AssertionError(<span class="string">&quot;missing export_schema was accepted&quot;</span>)</span><br></pre></td></tr></table></figure>
+
 <p>导出清单toy：</p>
 <figure class="highlight json"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="punctuation">&#123;</span></span><br><span class="line">  <span class="attr">&quot;checkpoint_sha256&quot;</span><span class="punctuation">:</span> <span class="string">&quot;&lt;training checkpoint&gt;&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;model_config&quot;</span><span class="punctuation">:</span> <span class="string">&quot;config.json&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;tokenizer_sha256&quot;</span><span class="punctuation">:</span> <span class="string">&quot;&lt;tokenizer&gt;&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;template_sha256&quot;</span><span class="punctuation">:</span> <span class="string">&quot;&lt;template&gt;&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;dtype&quot;</span><span class="punctuation">:</span> <span class="string">&quot;bfloat16&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;format&quot;</span><span class="punctuation">:</span> <span class="string">&quot;safetensors&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;export_schema&quot;</span><span class="punctuation">:</span> <span class="string">&quot;1&quot;</span></span><br><span class="line"><span class="punctuation">&#125;</span></span><br></pre></td></tr></table></figure>
 
@@ -362,15 +364,15 @@
 </div>
 
           <div class="post-tags">
-              <a href="/tags/AI-Infra-PyTorch-Export-Inference/" rel="tag"># AI-Infra,PyTorch,Export,Inference</a>
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
           </div>
 
         
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/23-observability/" rel="prev" title="PyTorch 模型训练系列 23 — 训练可观测性">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 23 — 训练可观测性
+                <a href="/2026/12/13/22-evaluation/" rel="prev" title="PyTorch 模型训练系列 22 — 模型评测体系">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 22 — 模型评测体系
                 </a>
             </div>
             <div class="post-nav-item">
@@ -408,14 +410,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>站点总字数：</span>
-    <span title="站点总字数">1.1m</span>
+    <span title="站点总字数">1.2m</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:20</span>
+    <span title="站点阅读时长">17:27</span>
   </span>
 </div>
 <div class="busuanzi-count">

@@ -28,9 +28,9 @@
 <meta property="og:description" content="本篇目标：把预训练、SFT、偏好对齐、评测、导出和推理组装成可执行的单一复现项目。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:55:00.000Z">
-<meta property="article:modified_time" content="2026-12-13T14:10:20.462Z">
+<meta property="article:modified_time" content="2026-12-24T05:35:16.354Z">
 <meta property="article:author" content="周淑科">
-<meta property="article:tag" content="AI-Infra,PyTorch,LLM-Training,End-to-End">
+<meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
 
 
@@ -165,7 +165,7 @@
       </div>
       <div class="site-state-item site-state-tags">
           <a href="/tags/">
-        <span class="site-state-item-count">32</span>
+        <span class="site-state-item-count">17</span>
         <span class="site-state-item-name">标签</span></a>
       </div>
   </nav>
@@ -250,14 +250,14 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>4k</span>
+      <span>5.3k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
         <i class="far fa-clock"></i>
       </span>
       <span class="post-meta-item-text">阅读时长 &asymp;</span>
-      <span>4 分钟</span>
+      <span>5 分钟</span>
     </span>
 </div>
 
@@ -343,10 +343,7 @@
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">make verify</span><br><span class="line">make data</span><br><span class="line">make pretrain</span><br><span class="line">make sft</span><br><span class="line">make align</span><br><span class="line">make eval</span><br><span class="line">make export</span><br><span class="line">make validate</span><br></pre></td></tr></table></figure>
 
 <p>真实训练应把脚本参数写入manifest，避免<code>latest.pt</code>和目录文件名成为唯一证据。</p>
-<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">from</span> dataclasses <span class="keyword">import</span> dataclass</span><br><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"></span><br><span class="line"><span class="meta">@dataclass</span></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">Manifest</span>:</span><br><span class="line">    data_sha: <span class="built_in">str</span></span><br><span class="line">    model_shape: <span class="built_in">tuple</span></span><br><span class="line">    seed: <span class="built_in">int</span></span><br><span class="line">    step: <span class="built_in">int</span></span><br><span class="line"></span><br><span class="line">torch.manual_seed(<span class="number">123</span>)</span><br><span class="line">model = torch.nn.Linear(<span class="number">4</span>, <span class="number">1</span>)</span><br><span class="line">data = torch.randn(<span class="number">16</span>, <span class="number">4</span>)</span><br><span class="line">target = torch.randn(<span class="number">16</span>, <span class="number">1</span>)</span><br><span class="line">opt = torch.optim.AdamW(model.parameters(), lr=<span class="number">0.01</span>)</span><br><span class="line"></span><br><span class="line"><span class="keyword">for</span> step <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">5</span>):</span><br><span class="line">    opt.zero_grad(set_to_none=<span class="literal">True</span>)</span><br><span class="line">    loss = torch.nn.functional.mse_loss(model(data), target)</span><br><span class="line">    loss.backward()</span><br><span class="line">    opt.step()</span><br><span class="line"></span><br><span class="line">manifest = Manifest(<span class="string">&quot;toy-data-v1&quot;</span>, <span class="built_in">tuple</span>(model.weight.shape), <span class="number">123</span>, <span class="number">5</span>)</span><br><span class="line">torch.save(&#123;<span class="string">&quot;model&quot;</span>:model.state_dict(), <span class="string">&quot;manifest&quot;</span>:manifest.__dict__&#125;,</span><br><span class="line">           <span class="string">&quot;toy-end-to-end.pt&quot;</span>)</span><br><span class="line"><span class="keyword">assert</span> torch.isfinite(model.weight).<span class="built_in">all</span>()</span><br><span class="line"><span class="built_in">print</span>(manifest)</span><br></pre></td></tr></table></figure>
-
-<p>完整项目至少再做以下断言：</p>
-<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">expected = &#123;<span class="string">&quot;weight&quot;</span>: (<span class="number">1</span>,<span class="number">4</span>), <span class="string">&quot;bias&quot;</span>: (<span class="number">1</span>,)&#125;</span><br><span class="line">loaded = torch.load(<span class="string">&quot;toy-end-to-end.pt&quot;</span>, weights_only=<span class="literal">False</span>)</span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">tuple</span>(loaded[<span class="string">&quot;model&quot;</span>][<span class="string">&quot;weight&quot;</span>].shape) == expected[<span class="string">&quot;weight&quot;</span>]</span><br><span class="line"><span class="keyword">assert</span> loaded[<span class="string">&quot;manifest&quot;</span>][<span class="string">&quot;step&quot;</span>] == <span class="number">5</span></span><br></pre></td></tr></table></figure>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">from</span> dataclasses <span class="keyword">import</span> dataclass</span><br><span class="line"><span class="keyword">import</span> os</span><br><span class="line"><span class="keyword">import</span> tempfile</span><br><span class="line"></span><br><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"></span><br><span class="line"><span class="meta">@dataclass</span></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">Manifest</span>:</span><br><span class="line">    data_sha: <span class="built_in">str</span></span><br><span class="line">    model_shape: <span class="built_in">tuple</span></span><br><span class="line">    seed: <span class="built_in">int</span></span><br><span class="line">    step: <span class="built_in">int</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 数据快照与预训练若干步</span></span><br><span class="line">torch.manual_seed(<span class="number">123</span>)</span><br><span class="line">model = torch.nn.Linear(<span class="number">4</span>, <span class="number">1</span>)</span><br><span class="line">data = torch.randn(<span class="number">16</span>, <span class="number">4</span>)</span><br><span class="line">target = torch.randn(<span class="number">16</span>, <span class="number">1</span>)</span><br><span class="line">opt = torch.optim.AdamW(model.parameters(), lr=<span class="number">0.01</span>)</span><br><span class="line"></span><br><span class="line">initial_loss = <span class="literal">None</span></span><br><span class="line"><span class="keyword">for</span> step <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">5</span>):</span><br><span class="line">    opt.zero_grad(set_to_none=<span class="literal">True</span>)</span><br><span class="line">    pretrain_loss = torch.nn.functional.mse_loss(model(data), target)</span><br><span class="line">    <span class="keyword">if</span> step == <span class="number">0</span>:</span><br><span class="line">        initial_loss = pretrain_loss.item()</span><br><span class="line">    pretrain_loss.backward()</span><br><span class="line">    opt.step()</span><br><span class="line"><span class="keyword">assert</span> torch.isfinite(pretrain_loss)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;pretraining loss&quot;</span>, initial_loss, <span class="string">&quot;-&gt;&quot;</span>, pretrain_loss.item())</span><br><span class="line"></span><br><span class="line"><span class="comment"># SFT 阶段：固定聊天模板并 mask 前缀，继续若干步模型回归目标</span></span><br><span class="line">template_ids = torch.tensor([<span class="number">1</span>,<span class="number">2</span>,<span class="number">3</span>,<span class="number">4</span>,<span class="number">5</span>])</span><br><span class="line">labels = template_ids.clone()</span><br><span class="line">labels[:<span class="number">3</span>] = -<span class="number">100</span></span><br><span class="line">valid_target_mask = labels != -<span class="number">100</span></span><br><span class="line"><span class="keyword">assert</span> valid_target_mask.<span class="built_in">sum</span>().item() == <span class="number">2</span></span><br><span class="line">sft_target = torch.randn(<span class="number">16</span>,<span class="number">1</span>)</span><br><span class="line"><span class="keyword">for</span> _ <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">3</span>):</span><br><span class="line">    opt.zero_grad(set_to_none=<span class="literal">True</span>)</span><br><span class="line">    sft_loss = torch.nn.functional.mse_loss(model(data), sft_target)</span><br><span class="line">    sft_loss.backward()</span><br><span class="line">    opt.step()</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;SFT loss&quot;</span>, sft_loss.item(), <span class="string">&quot;valid assistant/eos labels&quot;</span>, valid_target_mask.<span class="built_in">sum</span>().item())</span><br><span class="line"></span><br><span class="line"><span class="comment"># 固定评测集，确认最后 loss 和导出前 logits</span></span><br><span class="line">eval_x = data[:<span class="number">3</span>]</span><br><span class="line">eval_before = model(eval_x).detach().clone()</span><br><span class="line"></span><br><span class="line">manifest = Manifest(<span class="string">&quot;toy-data-v1&quot;</span>, <span class="built_in">tuple</span>(model.weight.shape), <span class="number">123</span>, <span class="number">8</span>)</span><br><span class="line"><span class="keyword">with</span> tempfile.TemporaryDirectory() <span class="keyword">as</span> tmp:</span><br><span class="line">    export_path = os.path.join(tmp, <span class="string">&quot;toy-end-to-end.pt&quot;</span>)</span><br><span class="line">    torch.save(&#123;<span class="string">&quot;model&quot;</span>: model.state_dict(), <span class="string">&quot;manifest&quot;</span>: manifest.__dict__&#125;, export_path)</span><br><span class="line">    loaded = torch.load(export_path, weights_only=<span class="literal">False</span>)</span><br><span class="line"></span><br><span class="line">reloaded = torch.nn.Linear(<span class="number">4</span>, <span class="number">1</span>)</span><br><span class="line">reloaded.load_state_dict(loaded[<span class="string">&quot;model&quot;</span>])</span><br><span class="line">eval_after = reloaded(eval_x).detach()</span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> loaded[<span class="string">&quot;manifest&quot;</span>][<span class="string">&quot;step&quot;</span>] == <span class="number">8</span></span><br><span class="line"><span class="keyword">assert</span> loaded[<span class="string">&quot;manifest&quot;</span>][<span class="string">&quot;data_sha&quot;</span>] == <span class="string">&quot;toy-data-v1&quot;</span></span><br><span class="line"><span class="keyword">assert</span> <span class="built_in">tuple</span>(loaded[<span class="string">&quot;model&quot;</span>][<span class="string">&quot;weight&quot;</span>].shape) == (<span class="number">1</span>,<span class="number">4</span>)</span><br><span class="line"><span class="keyword">assert</span> torch.isfinite(eval_after).<span class="built_in">all</span>()</span><br><span class="line"><span class="keyword">assert</span> torch.allclose(eval_before, eval_after, atol=<span class="number">1e-7</span>, rtol=<span class="number">1e-7</span>)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;export/reload logits max error&quot;</span>, (eval_before-eval_after).<span class="built_in">abs</span>().<span class="built_in">max</span>().item())</span><br><span class="line"></span><br><span class="line">final_loss = torch.nn.functional.mse_loss(reloaded(eval_x), target[:<span class="number">3</span>])</span><br><span class="line"><span class="keyword">assert</span> torch.isfinite(final_loss)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;final evaluated loss&quot;</span>, final_loss.item())</span><br></pre></td></tr></table></figure>
 
 <p><strong>可观测结果</strong>：CPU 端到端 toy 分别运行预训练 <code>5</code> 步和 SFT <code>3</code> 步，导出清单的 step 应与保存值一致；导出后重新加载推理时，固定输入 logits 的最大差值应为 <code>0.0</code>（容差使用 <code>atol=rtol=1e-7</code>）。最终评测 loss、导出前 logits 和重载后的 logits 不允许因 checkpoint 往返出现不同结果。</p>
 <p>实际权重、SFT和对齐阶段不应复用同一个toy；它们应保留各自checkpoint、数据hash和eval报告。</p>
@@ -413,20 +410,20 @@
 </div>
 
           <div class="post-tags">
-              <a href="/tags/AI-Infra-PyTorch-LLM-Training-End-to-End/" rel="tag"># AI-Infra,PyTorch,LLM-Training,End-to-End</a>
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
           </div>
 
         
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/2026/12/13/02-gpt-transformer/" rel="prev" title="PyTorch 模型训练系列 02 — 手写 GPT 风格 Transformer">
-                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 02 — 手写 GPT 风格 Transformer
+                <a href="/2026/12/13/00-environment-and-minimal-validation/" rel="prev" title="PyTorch 模型训练系列 00 — 环境、实验基准与最小验证">
+                  <i class="fa fa-angle-left"></i> PyTorch 模型训练系列 00 — 环境、实验基准与最小验证
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/13/11-fsdp-zero/" rel="next" title="PyTorch 模型训练系列 11 — FSDP/ZeRO 显存切分">
-                  PyTorch 模型训练系列 11 — FSDP/ZeRO 显存切分 <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/21-ppo-grpo/" rel="next" title="PyTorch 模型训练系列 21 — PPO/GRPO 与强化后训练">
+                  PyTorch 模型训练系列 21 — PPO/GRPO 与强化后训练 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -459,14 +456,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>站点总字数：</span>
-    <span title="站点总字数">1.1m</span>
+    <span title="站点总字数">1.2m</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:20</span>
+    <span title="站点阅读时长">17:27</span>
   </span>
 </div>
 <div class="busuanzi-count">

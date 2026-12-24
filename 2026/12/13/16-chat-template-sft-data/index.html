@@ -28,9 +28,9 @@
 <meta property="og:description" content="本篇目标：把多轮对话转成稳定的 token 序列、loss mask 和可审计数据清单，避免把系统提示、角色分隔符或 answer 外的上下文误计入损失。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-13T13:55:00.000Z">
-<meta property="article:modified_time" content="2026-12-13T14:10:20.408Z">
+<meta property="article:modified_time" content="2026-12-24T05:35:16.348Z">
 <meta property="article:author" content="周淑科">
-<meta property="article:tag" content="AI-Infra,PyTorch,Chat-Template,SFT">
+<meta property="article:tag" content="AI-Infra">
 <meta name="twitter:card" content="summary">
 
 
@@ -165,7 +165,7 @@
       </div>
       <div class="site-state-item site-state-tags">
           <a href="/tags/">
-        <span class="site-state-item-count">32</span>
+        <span class="site-state-item-count">17</span>
         <span class="site-state-item-name">标签</span></a>
       </div>
   </nav>
@@ -250,7 +250,7 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">本文字数：</span>
-      <span>2.9k</span>
+      <span>3.2k</span>
     </span>
     <span class="post-meta-item" title="阅读时长">
       <span class="post-meta-item-icon">
@@ -289,7 +289,7 @@
 <p><code>N</code> 是未 mask 的 assistant&#x2F;EOS token 数。若模板把所有 role 都设成可训练，公式会包含用户内容，训练目标就不再是纯指令跟随。</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">raw messages</span><br><span class="line">-&gt; chat template</span><br><span class="line">-&gt; input_ids [T]</span><br><span class="line">-&gt; assistant spans</span><br><span class="line">-&gt; labels [T], label=-100 outside target</span><br><span class="line">-&gt; logits [T,V]</span><br><span class="line">-&gt; masked cross_entropy</span><br></pre></td></tr></table></figure>
 
-<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"></span><br><span class="line">template = <span class="string">&quot;&lt;s&gt;&lt;sys&gt;brief&lt;/sys&gt;&lt;u&gt;2+2?&lt;/u&gt;&lt;a&gt;&#123;answer&#125;&lt;/a&gt;&quot;</span></span><br><span class="line">answer = <span class="string">&quot;4&quot;</span></span><br><span class="line">text = template.<span class="built_in">format</span>(answer=answer)</span><br><span class="line"></span><br><span class="line"><span class="comment"># toy: 直接用字符位置模拟特殊 span</span></span><br><span class="line">span_start = text.index(<span class="string">&quot;&lt;a&gt;&quot;</span>) + <span class="number">3</span></span><br><span class="line">span_end = text.index(<span class="string">&quot;&lt;/a&gt;&quot;</span>)</span><br><span class="line">ids = torch.tensor([[<span class="number">1</span>,<span class="number">2</span>,<span class="number">3</span>,<span class="number">4</span>,<span class="number">5</span>,<span class="number">6</span>,<span class="number">7</span>]])</span><br><span class="line">labels = ids.clone()</span><br><span class="line">labels[:, :<span class="number">4</span>] = -<span class="number">100</span></span><br><span class="line"></span><br><span class="line"><span class="built_in">print</span>(text)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;ids&quot;</span>, ids.shape, <span class="string">&quot;labels&quot;</span>, labels.shape)</span><br><span class="line"><span class="keyword">assert</span> labels[:, :<span class="number">4</span>].eq(-<span class="number">100</span>).<span class="built_in">all</span>()</span><br><span class="line"><span class="keyword">assert</span> (labels[:, <span class="number">4</span>:] != -<span class="number">100</span>).<span class="built_in">all</span>()</span><br></pre></td></tr></table></figure>
+<h2 id="实现：可运行-toy"><a href="#实现：可运行-toy" class="headerlink" title="实现：可运行 toy"></a>实现：可运行 toy</h2><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"></span><br><span class="line">template = <span class="string">&quot;&lt;s&gt;&lt;sys&gt;brief&lt;/sys&gt;&lt;u&gt;2+2?&lt;/u&gt;&lt;a&gt;&#123;answer&#125;&lt;/a&gt;&quot;</span></span><br><span class="line">answer = <span class="string">&quot;4&quot;</span></span><br><span class="line">text = template.<span class="built_in">format</span>(answer=answer)</span><br><span class="line"></span><br><span class="line"><span class="comment"># toy: 直接用字符位置模拟特殊 span</span></span><br><span class="line">span_start = text.index(<span class="string">&quot;&lt;a&gt;&quot;</span>) + <span class="number">3</span></span><br><span class="line">span_end = text.index(<span class="string">&quot;&lt;/a&gt;&quot;</span>)</span><br><span class="line">answer_text = text[span_start:span_end]</span><br><span class="line">ids = torch.tensor([[<span class="number">1</span>,<span class="number">2</span>,<span class="number">3</span>,<span class="number">4</span>,<span class="number">5</span>,<span class="number">6</span>,<span class="number">7</span>]])</span><br><span class="line">labels = ids.clone()</span><br><span class="line">labels[:, :<span class="number">4</span>] = -<span class="number">100</span></span><br><span class="line"></span><br><span class="line"><span class="built_in">print</span>(text)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;answer span&quot;</span>, answer_text)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;ids&quot;</span>, ids.shape, <span class="string">&quot;labels&quot;</span>, labels.shape)</span><br><span class="line"><span class="keyword">assert</span> answer_text == <span class="string">&quot;4&quot;</span></span><br><span class="line"><span class="keyword">assert</span> labels[:, :<span class="number">4</span>].eq(-<span class="number">100</span>).<span class="built_in">all</span>()</span><br><span class="line"><span class="keyword">assert</span> (labels[:, <span class="number">4</span>:] != -<span class="number">100</span>).<span class="built_in">all</span>()</span><br><span class="line"><span class="keyword">assert</span> labels.numel() == ids.numel()</span><br></pre></td></tr></table></figure>
 
 <p>真实 tokenizer 应找出 assistant span 的起止位置，而不是用字符长度做模型数据：</p>
 <figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">messages = [&#123;<span class="string">&quot;role&quot;</span>:<span class="string">&quot;user&quot;</span>,<span class="string">&quot;content&quot;</span>:<span class="string">&quot;A&quot;</span>&#125;,&#123;<span class="string">&quot;role&quot;</span>:<span class="string">&quot;assistant&quot;</span>,<span class="string">&quot;content&quot;</span>:<span class="string">&quot;B&quot;</span>&#125;]</span><br><span class="line"><span class="comment"># tokenizer 应提供 add_generation_prompt 与截断参数</span></span><br><span class="line"><span class="keyword">assert</span> messages[<span class="number">0</span>][<span class="string">&quot;role&quot;</span>] == <span class="string">&quot;user&quot;</span></span><br><span class="line"><span class="keyword">assert</span> messages[<span class="number">1</span>][<span class="string">&quot;role&quot;</span>] == <span class="string">&quot;assistant&quot;</span></span><br></pre></td></tr></table></figure>
@@ -297,7 +297,7 @@
 <p><strong>预期输出</strong>：模板化文本中 assistant 内容可定位；mask 前缀全部为 <code>-100</code>，answer&#x2F;EOS 在可训练区间内。若 EOS 被 mask，模型可能学不会自然停止。</p>
 <h2 id="实验、失败注入与常见误区"><a href="#实验、失败注入与常见误区" class="headerlink" title="实验、失败注入与常见误区"></a>实验、失败注入与常见误区</h2><h3 id="常见误区"><a href="#常见误区" class="headerlink" title="常见误区"></a>常见误区</h3><p><strong>常见误区</strong>：认为只要拼接了所有消息就完成了 SFT。模板、特殊 token 和 mask 三者必须一起版本化；只换模板而保留旧数据会训练到不一致的角色边界。</p>
 <h3 id="失败注入"><a href="#失败注入" class="headerlink" title="失败注入"></a>失败注入</h3><p><strong>诊断注入</strong>：故意把 assistant 的答案末尾也设成 <code>-100</code>，运行一次 loss 检查，断言 EOS&#x2F;answer token 仍然被训练：</p>
-<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">labels = torch.tensor([[ -<span class="number">100</span>,-<span class="number">100</span>,-<span class="number">100</span>,<span class="number">9</span>,<span class="number">10</span>]])</span><br><span class="line">trainable = labels != -<span class="number">100</span></span><br><span class="line"><span class="keyword">assert</span> trainable.<span class="built_in">sum</span>().item() == <span class="number">2</span></span><br><span class="line"><span class="keyword">assert</span> trainable[<span class="number">0</span>,-<span class="number">1</span>].item()  <span class="comment"># EOS/answer 位置可训练</span></span><br></pre></td></tr></table></figure>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">labels = torch.tensor([[ -<span class="number">100</span>,-<span class="number">100</span>,-<span class="number">100</span>,<span class="number">9</span>,<span class="number">10</span>]])</span><br><span class="line">trainable = labels != -<span class="number">100</span></span><br><span class="line"><span class="keyword">assert</span> trainable.<span class="built_in">sum</span>().item() == <span class="number">2</span></span><br><span class="line"><span class="keyword">assert</span> trainable[<span class="number">0</span>,-<span class="number">1</span>].item()  <span class="comment"># EOS/answer 位置可训练</span></span><br><span class="line"><span class="keyword">assert</span> trainable[<span class="number">0</span>,-<span class="number">2</span>].item()</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;trainable assistant/EOS positions&quot;</span>, trainable.<span class="built_in">sum</span>().item())</span><br></pre></td></tr></table></figure>
 
 <p>也注入多轮截断：保留最后一轮时确认 system 和第一个完整 user-assistant pair 仍在模板边界内。真实截断应在记录中保存原始长度、截断位置和丢弃了哪些消息。</p>
 <h2 id="验收与下一篇"><a href="#验收与下一篇" class="headerlink" title="验收与下一篇"></a>验收与下一篇</h2><p>本篇可执行脚本：pytorch-training-code&#x2F;c16_chat_template_sft.py</p>
@@ -351,7 +351,7 @@
 </div>
 
           <div class="post-tags">
-              <a href="/tags/AI-Infra-PyTorch-Chat-Template-SFT/" rel="tag"># AI-Infra,PyTorch,Chat-Template,SFT</a>
+              <a href="/tags/AI-Infra/" rel="tag"># AI-Infra</a>
           </div>
 
         
@@ -363,8 +363,8 @@
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/2026/12/13/10-pytorch-ddp/" rel="next" title="PyTorch 模型训练系列 10 — PyTorch DDP 与进程组">
-                  PyTorch 模型训练系列 10 — PyTorch DDP 与进程组 <i class="fa fa-angle-right"></i>
+                <a href="/2026/12/13/11-fsdp-zero/" rel="next" title="PyTorch 模型训练系列 11 — FSDP/ZeRO 显存切分">
+                  PyTorch 模型训练系列 11 — FSDP/ZeRO 显存切分 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -397,14 +397,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>站点总字数：</span>
-    <span title="站点总字数">1.1m</span>
+    <span title="站点总字数">1.2m</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>站点阅读时长 &asymp;</span>
-    <span title="站点阅读时长">17:20</span>
+    <span title="站点阅读时长">17:27</span>
   </span>
 </div>
 <div class="busuanzi-count">
